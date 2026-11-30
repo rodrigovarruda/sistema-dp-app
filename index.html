@@ -703,18 +703,20 @@ function calc(f){
   // dias trabalhados como avulso são pagos por diária e não entram nos benefícios
   const eleg=k=>{let n=0;for(const d in p)if(!pagaDiaria(f,+d)&&ELEG[k].includes(p[d].c))n+=CODES[p[d].c].peso;return n};
   // faltas do mês corrente sobre dias obrigatórios (desconta na alimentação/passagens adiantadas)
-  let faltas=0,vazios=0;
+  // meio dia (M): desconta meio dia da ajuda de custo e da alimentação, mas NÃO do café nem das passagens
+  // (ele vai e volta da obra do mesmo jeito)
+  let faltas=0,vazios=0,meios=0;
   for(let d=1;d<=NDIAS;d++)if(exigeDia(f,d)){const r=p[d];if(!r){faltas++;vazios++;continue}
-    faltas+=ELEG.alim.includes(r.c)?(1-CODES[r.c].peso):1}
-  const diasSet=Math.max(0,DU_SET-faltas);
+    faltas+=ELEG.alim.includes(r.c)?(1-CODES[r.c].peso):1;if(r.c==='M')meios+=1-CODES.M.peso}
+  const diasSet=Math.max(0,DU_SET-faltas),faltasTC=faltas-meios,diasSetTC=Math.max(0,DU_SET-faltasTC);
   const r={eleg:{},itens:{},faltas,vazios,diasSet};
   // bonificação: mês trabalhado; ajuda de custo e café: mês seguinte (adiantados), descontando as faltas do mês
   r.eleg.bonif=eleg('bonif');
   if(A.ben.bonif!=null){const bruto=A.ben.bonif/DU_AGO*r.eleg.bonif;r.itens.bonif={bruto,valor:floor10(bruto),ref:MES_CURTO,f:`${brl(A.ben.bonif)} ÷ ${DU_AGO} dias úteis de ${MES_CURTO} × ${nfmt(r.eleg.bonif)} dias trabalhados`}}
   if(A.ben.ajuda!=null&&A.ajudaFixa){const bruto=A.ben.ajuda;r.itens.ajuda={bruto,valor:floor10(bruto),ref:PROX_NOME,f:`${brl(A.ben.ajuda)} · valor fixo do acordo (faltas de ${MES_CURTO} não descontam)`}}
-  for(const k of ['ajuda','cafe'])if(A.ben[k]!=null&&!(k==='ajuda'&&A.ajudaFixa)){const bruto=A.ben[k]/DU_SET*diasSet;r.itens[k]={bruto,valor:floor10(bruto),ref:PROX_NOME,f:`${brl(A.ben[k])} ÷ ${DU_SET} dias úteis de ${PROX_NOME} × (${DU_SET} − ${nfmt(faltas)} faltas de ${MES_CURTO}) dias`}}
+  for(const k of ['ajuda','cafe'])if(A.ben[k]!=null&&!(k==='ajuda'&&A.ajudaFixa)){const fk=k==='cafe'?faltasTC:faltas,ds=k==='cafe'?diasSetTC:diasSet,bruto=A.ben[k]/DU_SET*ds;r.itens[k]={bruto,valor:floor10(bruto),ref:PROX_NOME,f:`${brl(A.ben[k])} ÷ ${DU_SET} dias úteis de ${PROX_NOME} × (${DU_SET} − ${nfmt(fk)} faltas de ${MES_CURTO}) dias${k==='cafe'&&meios?' (meio dia não desconta)':''}`}}
   if(A.ben.alim!=null){const bruto=A.ben.alim/DU_SET*diasSet;r.itens.alim={bruto,valor:floor10(bruto),ref:PROX_NOME,f:`${brl(A.ben.alim)} ÷ ${DU_SET} dias úteis de ${PROX_NOME} × (${DU_SET} − ${nfmt(faltas)} faltas de ${MES_CURTO}) dias`}}
-  if(A.tarifa!=null){const bruto=2*A.tarifa*diasSet,natal=A.pg?.tarifa==='natal';r.itens.transp={bruto,valor:arredTransp(bruto,natal),natal,ref:PROX_NOME,f:`2 × tarifa ${brl(A.tarifa)} × ${nfmt(diasSet)} dias`}}
+  if(A.tarifa!=null){const bruto=2*A.tarifa*diasSetTC,natal=A.pg?.tarifa==='natal';r.itens.transp={bruto,valor:arredTransp(bruto,natal),natal,ref:PROX_NOME,f:`2 × tarifa ${brl(A.tarifa)} × ${nfmt(diasSetTC)} dias${meios?' (meio dia não desconta)':''}`}}
   r.acordo=A;
   const avDias=Object.entries(p).reduce((a,[d,x])=>a+(CODES[x.c].trab&&pagaDiaria(f,+d)?CODES[x.c].peso:0),0);
   if(temAvulso(f)&&avDias>0){const per=f.vh.length>1?` · período como avulso: ${f.vh.filter(x=>x.vinc==='avulso').map(x=>{const i=f.vh.indexOf(x),fim=f.vh[i+1]?f.vh[i+1].de-1:NDIAS;return dd(x.de)+' a '+dd(fim)}).join(', ')}`:'';
@@ -1730,9 +1732,9 @@ const pontoComp=k=>k===COMP?S.ponto:S.comps?.[k]?.ponto;
 const lerData=s=>{const m=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(s||'').trim());if(!m)return null;const d=new Date(+m[3],+m[2]-1,+m[1]);return d.getDate()===+m[1]&&d.getMonth()===+m[2]-1?d:null};
 const fmtData=d=>`${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}/${d.getFullYear()}`;
 // tipos do relatório por período (códigos do ponto que entram)
-const REL_TIPOS={fsu:['Faltas e suspensões',['F','SU']],F:['Só faltas',['F']],SU:['Só suspensões',['SU']],AT:['Só atestados',['AT']],PE:['Só perícias',['PE']],FE:['Só férias',['FE']],
-  afast:['Faltas, suspensões, atestados e perícias',['F','SU','AT','PE']],todos:['Todos (com férias)',['F','SU','AT','PE','FE']]};
-const REL_COL={F:'Faltas (F)',SU:'Suspensões (SU)',AT:'Atestados (AT)',PE:'Perícias (PE)',FE:'Férias (FE)'};
+const REL_TIPOS={fsu:['Faltas, meio dia e suspensões',['F','M','SU']],F:['Só faltas',['F']],M:['Só meio dia',['M']],SU:['Só suspensões',['SU']],AT:['Só atestados',['AT']],PE:['Só perícias',['PE']],FE:['Só férias',['FE']],
+  afast:['Faltas, meio dia, suspensões, atestados e perícias',['F','M','SU','AT','PE']],todos:['Todos (com férias)',['F','M','SU','AT','PE','FE']]};
+const REL_COL={F:'Faltas (F)',M:'Meio dia (½)',SU:'Suspensões (SU)',AT:'Atestados (AT)',PE:'Perícias (PE)',FE:'Férias (FE)'};
 function faltasFormHTML(){
   return `<form id="faltasForm" class="mes-form"><b>Relatório por período</b>
       <label>De <input type="text" name="de" data-date="1" inputmode="numeric" value="${S.faltasDe||'01/'+MM+'/'+ANO}" placeholder="DD/MM/AAAA" size="10"></label>
@@ -1755,7 +1757,7 @@ function relatorioFaltas(de,ate,escolha,tipoRel){
   const E=EMPRESAS[tipo==='emp'?val:tipo==='obra'?OBRAS[val]?.empresa:'CONARTE']||{};
   // dias seguidos com o mesmo código viram faixa (ex.: 03/11 a 07/11 (PE))
   const dias=x=>{const out=[];for(const i of x.its){const u=out[out.length-1];if(u&&u.c===i.c&&!i.obs&&!u.obs&&u.fimN+1===+i.data.slice(0,2)&&u.mes===i.data.slice(3)){u.fim=i.data;u.fimN++}else out.push({...i,fim:null,fimN:+i.data.slice(0,2),mes:i.data.slice(3)})}
-    return out.map(i=>`${i.data}${i.fim?' a '+i.fim:''}${cods.length>1&&i.c!=='F'?` (${i.c})`:''}${i.obs&&i.obs!==CODES[i.c]?.l?` <span class="sub">${esc(i.obs)}</span>`:''}`).join(', ')};
+    return out.map(i=>`${i.data}${i.fim?' a '+i.fim:''}${cods.length>1&&i.c!=='F'?` (${i.c==='M'?'½ dia':i.c})`:''}${i.obs&&i.obs!==CODES[i.c]?.l?` <span class="sub">${esc(i.obs)}</span>`:''}`).join(', ')};
   const corpo=linhas.map(x=>`<tr><td><b>${esc(x.f.nome)}</b><br><span class="sub">${esc(x.f.funcao)} · ${empresaDe(x.f)} · ${esc(OBRAS[lotacao(x.f,NDIAS)]?.nome||'—')}</span></td>${cods.map(c=>`<td>${x.n[c]}</td>`).join('')}<td style="text-align:left;white-space:normal">${dias(x)}</td></tr>`).join('');
   const periodo=`${fmtData(de)} a ${fmtData(ate)}`;
   const nomeR=cods.length===1?REL_COL[cods[0]].replace(/ \(.*/,'').toLowerCase():{afast:'faltas e afastamentos',todos:'faltas, afastamentos e férias'}[tipoRel]||nomeT.toLowerCase();
