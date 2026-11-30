@@ -1090,20 +1090,27 @@ const PQ_FORMA_CURTA={esp:'espécie',alim:'Alelo Alim.',livre:'Alelo Livre',nata
 const PQ_ITENS=[['sal','Salário / diárias'],['adiant','Adiant. despesas'],['bonif','Bonificação'],['ajuda','Ajuda de custo'],['cafe','Auxílio café'],['alim','Alimentação'],['transp','Passagens'],['cesta','Cesta básica']];
 function pagQFormHTML(){
   return `<form id="pagQForm" class="mes-form"><b>Pagamentos da quinzena por obra · ${MES_NOME}</b>
-      <select name="esc" aria-label="Obra ou empresa">${opcoesRel()}</select>
+      <select name="esc" aria-label="Obra ou empresa">${opcoesRel().replace('onde está lotado no fim do mês','onde está trabalhando')}</select>
       <select name="q" aria-label="Quinzena"><option value="1" ${S.pagQ==='1'?'selected':''}>1ª quinzena</option><option value="2" ${S.pagQ!=='1'?'selected':''}>2ª quinzena (com o fechamento)</option></select>
       <select name="tipo" aria-label="Forma">${Object.entries(PQ_TIPOS).map(([k,[l]])=>`<option value="${k}" ${S.pagQTipo===k?'selected':''}>${l}</option>`).join('')}</select>
       <button class="btn primary" type="submit">Gerar relatório</button><button class="btn" type="button" data-pagqfechar="1">Fechar</button></form>`;
 }
+// obra onde o funcionário está trabalhando de fato: a do último dia trabalhado lançado no ponto até o dia "ate"
+// (se não houver, a lotação). Usada nos pagamentos por obra; o custo continua dividido pelos dias de cada obra.
+function obraTrabalho(f,ate){const p=S.ponto[f.id]||{};for(let d=ate;d>=1;d--){const r=p[d];if(r&&CODES[r.c]?.trab){const o=resolve(r.o);if(o)return o}}return lotacao(f,ate)}
 function relatorioPagQuinzena(escolha,q,tipo){
-  const {tipo:tp,val,fs,titulo}=filtroRel(escolha),E=EMPRESAS[tp==='emp'?val:tp==='obra'?OBRAS[val]?.empresa:'CONARTE']||{};
+  const ateQ=q===1?15:NDIAS;
+  // por obra: quem está trabalhando nela (último dia no ponto), não quem só está lotado nela
+  const R0=filtroRel(escolha.startsWith('obra:')?'todas':escolha),tp=escolha.split(':')[0],val=escolha.split(':')[1];
+  const fs=tp==='obra'?R0.fs.filter(f=>obraTrabalho(f,ateQ)===val):R0.fs,titulo=tp==='obra'?`Obra ${OBRAS[val]?.nome||val} (${OBRAS[val]?.empresa||''})`:R0.titulo;
+  const E=EMPRESAS[tp==='emp'?val:tp==='obra'?OBRAS[val]?.empresa:'CONARTE']||{};
   const [nomeT,cs]=PQ_TIPOS[tipo]||PQ_TIPOS.tudo,soConf=tipo!=='tudo';
   const vals=x=>cs.reduce((s,k)=>s+(x[k]||0),0);
   // por funcionário: cada coluna do acordo soma os itens dela, guardando as formas e se há algo a pagar
   const porObra=new Map();
   for(const f of fs.slice().sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'))){const its=pagQuinzenaDe(f,q).filter(x=>vals(x)>.004);if(!its.length)continue;
     const cel={};for(const x of its){const c=cel[x.col]=cel[x.col]||{v:0,apagar:0,fm:{}};const v=vals(x);c.v+=v;if(!x.pago)c.apagar+=v;for(const m of cs)if(x[m]>.004)c.fm[m]=(c.fm[m]||0)+x[m]}
-    const k=lotacao(f,q===1?15:NDIAS);(porObra.get(k)||porObra.set(k,[]).get(k)).push({f,cel,tot:its.reduce((s,x)=>s+vals(x),0),apagar:its.filter(x=>!x.pago).reduce((s,x)=>s+vals(x),0)})}
+    const k=obraTrabalho(f,ateQ);(porObra.get(k)||porObra.set(k,[]).get(k)).push({f,cel,tot:its.reduce((s,x)=>s+vals(x),0),apagar:its.filter(x=>!x.pago).reduce((s,x)=>s+vals(x),0)})}
   const cols=PQ_ITENS.filter(([c])=>[...porObra.values()].some(l=>l.some(r=>r.cel[c])));
   const cTd=c=>{if(!c)return '<td>—</td>';const fms=Object.entries(c.fm);
     return `<td>${brl(c.v)}${!soConf||fms.length>1?`<br><span class="sub">${fms.map(([m,v])=>fms.length>1?`${PQ_FORMA_CURTA[m]} ${brl(v)}`:PQ_FORMA_CURTA[m]).join(' · ')}</span>`:''}${c.apagar>.004?`<br><span class="sub"><b>a pagar${c.apagar<c.v-.004?' '+brl(c.apagar):''}</b></span>`:''}</td>`};
@@ -1130,7 +1137,7 @@ function relatorioPagQuinzena(escolha,q,tipo){
   janelaRelatorio({planilha:{arquivo:`pagamentos ${q}a quinzena ${COMP} ${nomeT} ${titulo}`.replace(/[^\wÀ-ÿ\- ]+/g,'').replace(/\s+/g,' ').trim(),linhas:plan},
     titulo:`Pagamentos da ${q===1?'1ª':'2ª'} quinzena · ${nomeT} · ${titulo}`,meta:`Competência ${MES_NOME} · ${todos.length} funcionário(s)`,logo:E.logo,deitado:true,
     tabela:`<table><thead><tr><th style="width:18%">Funcionário</th>${cols.map(([,l])=>`<th>${l}</th>`).join('')}<th>Total</th>${soConf?'<th>Conferido</th>':''}</tr></thead><tbody>${corpo||`<tr><td colspan="${cols.length+2}">Nenhum pagamento ${nomeT==='Tudo'?'':nomeT.toLowerCase().replace('só ','em ')+' '}nesta quinzena para a seleção.</td></tr>`}</tbody><tfoot>${todos.length?linhaTot('Total',T,''):''}</tfoot></table>${resumo}`,
-    nota:`${q===1?'1ª quinzena: salário da folha (adiantamento), diárias e salário do avulso por prazo, adiantamento para despesas e auxílio de entrada.':'2ª quinzena: salário da folha, diárias e salário do avulso por prazo e o fechamento do mês (bonificação de '+MES_CURTO+' e ajuda de custo, café, alimentação e passagens de '+PROX_NOME+', cada um na forma do acordo; cartões ajustados no fechamento valem depois de fechar) e a cesta.'} Embaixo do valor, a forma de pagamento${soConf?' (quando há mais de uma)':''}; "a pagar" = ainda não fechado no sistema (valor previsto). Funcionários agrupados pela obra onde estão lotados no fim da quinzena. Salário da folha só aparece depois de importado.`});
+    nota:`${q===1?'1ª quinzena: salário da folha (adiantamento), diárias e salário do avulso por prazo, adiantamento para despesas e auxílio de entrada.':'2ª quinzena: salário da folha, diárias e salário do avulso por prazo e o fechamento do mês (bonificação de '+MES_CURTO+' e ajuda de custo, café, alimentação e passagens de '+PROX_NOME+', cada um na forma do acordo; cartões ajustados no fechamento valem depois de fechar) e a cesta.'} Embaixo do valor, a forma de pagamento${soConf?' (quando há mais de uma)':''}; "a pagar" = ainda não fechado no sistema (valor previsto). Funcionários agrupados pela obra onde estão trabalhando (último dia trabalhado no ponto da quinzena; sem dia lançado, a lotação). Salário da folha só aparece depois de importado.`});
 }
 function relatorioPagamentos(escolha,forma){
   if(forma==='beneficios')return relatorioBeneficios(escolha);
