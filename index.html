@@ -1085,6 +1085,8 @@ function pagQuinzenaDe(f,q){
 }
 const PQ_TIPOS={tudo:['Tudo',['esp','alim','livre','natal','banco','cesta']],esp:['Só espécie',['esp']],alelo:['Só Alelo',['alim','livre']],natal:['Só NatalCard',['natal']]};
 const PQ_COLS={esp:'Espécie',alim:'Alelo Alimentação',livre:'Alelo Saldo Livre',natal:'NatalCard',banco:'Conta bancária',cesta:'Cesta básica'};
+// de onde vem um pagamento (para a composição da célula)
+const origemPQ=x=>/auxílio de entrada/i.test(x.nome)?'entrada':/fechamento/i.test(x.nome)?'fechamento':/registro/i.test(x.nome)?'registro':/outra data/i.test(x.nome)?'outra data':/folha/i.test(x.nome)?'folha':/prazo/i.test(x.nome)?'avulso por prazo':/Diárias/.test(x.nome)?'diárias':String(x.nome).replace(/<[^>]+>/g,'');
 const PQ_FORMA_CURTA={esp:'espécie',alim:'Alelo Alim.',livre:'Alelo Livre',natal:'NatalCard',banco:'conta',cesta:'cesta'};
 // colunas do acordo no relatório (uma por item do acordo)
 const PQ_ITENS=[['sal','Salário / diárias'],['adiant','Adiant. despesas'],['bonif','Bonificação'],['ajuda','Ajuda de custo'],['cafe','Auxílio café'],['alim','Alimentação'],['transp','Passagens'],['cesta','Cesta básica']];
@@ -1109,11 +1111,13 @@ function relatorioPagQuinzena(escolha,q,tipo){
   // por funcionário: cada coluna do acordo soma os itens dela, guardando as formas e se há algo a pagar
   const porObra=new Map();
   for(const f of fs.slice().sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'))){const its=pagQuinzenaDe(f,q).filter(x=>vals(x)>.004);if(!its.length)continue;
-    const cel={};for(const x of its){const c=cel[x.col]=cel[x.col]||{v:0,apagar:0,fm:{}};const v=vals(x);c.v+=v;if(!x.pago)c.apagar+=v;for(const m of cs)if(x[m]>.004)c.fm[m]=(c.fm[m]||0)+x[m]}
+    const cel={};for(const x of its){const c=cel[x.col]=cel[x.col]||{v:0,apagar:0,fm:{},ls:[]};const v=vals(x);c.v+=v;c.ls.push({o:origemPQ(x),v,pago:x.pago,data:x.data});if(!x.pago)c.apagar+=v;for(const m of cs)if(x[m]>.004)c.fm[m]=(c.fm[m]||0)+x[m]}
     const k=obraTrabalho(f,ateQ);(porObra.get(k)||porObra.set(k,[]).get(k)).push({f,cel,tot:its.reduce((s,x)=>s+vals(x),0),apagar:its.filter(x=>!x.pago).reduce((s,x)=>s+vals(x),0)})}
   const cols=PQ_ITENS.filter(([c])=>[...porObra.values()].some(l=>l.some(r=>r.cel[c])));
   const cTd=c=>{if(!c)return '<td>—</td>';const fms=Object.entries(c.fm);
-    return `<td>${brl(c.v)}${!soConf||fms.length>1?`<br><span class="sub">${fms.map(([m,v])=>fms.length>1?`${PQ_FORMA_CURTA[m]} ${brl(v)}`:PQ_FORMA_CURTA[m]).join(' · ')}</span>`:''}${c.apagar>.004?`<br><span class="sub"><b>a pagar${c.apagar<c.v-.004?' '+brl(c.apagar):''}</b></span>`:''}</td>`};
+    // mais de um pagamento na mesma coluna (ex.: auxílio de entrada + fechamento): mostra de onde vem cada parte
+    const comp=c.ls.length>1?`<br><span class="sub">${c.ls.map(i=>`${i.o} ${brl(i.v)}${i.data?' ('+esc(String(i.data).slice(0,5))+')':''}`).join(' + ')}</span>`:'';
+    return `<td>${brl(c.v)}${comp}${!soConf||fms.length>1?`<br><span class="sub">${fms.map(([m,v])=>fms.length>1?`${PQ_FORMA_CURTA[m]} ${brl(v)}`:PQ_FORMA_CURTA[m]).join(' · ')}</span>`:''}${c.apagar>.004?`<br><span class="sub"><b>a pagar${c.apagar<c.v-.004?' '+brl(c.apagar):''}</b></span>`:''}</td>`};
   const somaCols=ls=>{const t={tot:0,apagar:0};for(const r of ls){t.tot+=r.tot;t.apagar+=r.apagar;for(const [c] of cols)t[c]=(t[c]||0)+(r.cel[c]?.v||0)}return t};
   const linhaTot=(rot,t,cls)=>`<tr class="${cls}"><td>${rot}</td>${cols.map(([c])=>`<td>${t[c]>.004?brl(t[c]):'—'}</td>`).join('')}<td>${brl(t.tot)}</td>${soConf?'<td></td>':''}</tr>`;
   // planilha (Excel): uma linha por funcionário, uma coluna por item do acordo, e as formas no fim
