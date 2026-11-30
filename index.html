@@ -930,8 +930,8 @@ function renderRelatorios(){
     <span class="rel-dia"><label for="relDia" class="hint">Dia</label><button class="btn" data-reldia="-1" ${dr<=1?'disabled':''} aria-label="Dia anterior">◀</button>
       <select id="relDia" aria-label="Dia do relatório">${Array.from({length:NDIAS},(_,i)=>i+1).map(d=>`<option value="${d}" ${d===dr?'selected':''}>${nd(d)}${isWE(d)||FERIADOS_AGO[d]?' ·':''}</option>`).join('')}</select>
       <button class="btn" data-reldia="1" ${dr>=NDIAS?'disabled':''} aria-label="Próximo dia">▶</button><button class="btn" data-reldia="hoje">Hoje</button>
-      <button class="btn" data-relimp="1">Imprimir</button><button class="btn primary" data-faltasabrir="1">Relatório por período</button>${S.perfil==='dp'?'<button class="btn primary" data-pagabrir="1">Relatório de pagamentos</button>':''}</span></div>
-    ${S.faltasForm?`<div style="padding:12px 14px 0">${faltasFormHTML()}</div>`:''}${S.pagForm&&S.perfil==='dp'?`<div style="padding:12px 14px 0">${pagFormHTML()}</div>`:''}
+      <button class="btn" data-relimp="1">Imprimir</button><button class="btn primary" data-faltasabrir="1">Relatório por período</button>${S.perfil==='dp'?'<button class="btn primary" data-pagabrir="1">Relatório de pagamentos</button><button class="btn primary" data-pagqabrir="1">Pagamentos da quinzena por obra</button>':''}</span></div>
+    ${S.faltasForm?`<div style="padding:12px 14px 0">${faltasFormHTML()}</div>`:''}${S.pagForm&&S.perfil==='dp'?`<div style="padding:12px 14px 0">${pagFormHTML()}</div>`:''}${S.pagQForm&&S.perfil==='dp'?`<div style="padding:12px 14px 0">${pagQFormHTML()}</div>`:''}
     <div style="padding:14px">
       <div class="ac-cards">${card('Funcionários',R.base.length,'todas as empresas')}${R.agora.map(g=>card(g.l,g.fs.length,refTxt())).join('')}${card('Avulsos',R.avulsos.length,MES_NOME)}${card('Em aviso prévio',R.aviso.length,'até o fim do aviso')}${card('Saídas no mês',R.saidas.length,MES_NOME)}</div>
       <h3 class="sub">Funcionários por empresa</h3><div class="scroller">${T.emp}</div>
@@ -1049,6 +1049,66 @@ function relatorioBeneficios(escolha){
   janelaRelatorio({titulo:`Benefícios por forma de pagamento · ${titulo}`,meta:`Fechamento de ${MES_NOME} · ${ls.length} funcionário(s)`,logo:E.logo,deitado:true,
     tabela:`<table><thead><tr><th>Funcionário</th>${BK.map(k=>`<th>${BEN_NOMES[k]}</th>`).join('')}<th>Cesta básica</th><th>Total</th></tr></thead><tbody>${corpo||`<tr><td colspan="${BK.length+3}">Nenhum fechamento com benefícios nesta seleção.</td></tr>`}</tbody></table>${ls.length?resumo:''}`,
     nota:`Benefícios pagos no fechamento de ${MES_NOME}: bonificação de ${MES_CURTO} e ajuda de custo, café, alimentação e passagens de ${PROX_NOME}. A forma de cada benefício vem do acordo do funcionário; quando os valores dos cartões foram ajustados no fechamento, a diferença foi distribuída entre os benefícios, e o total de cada forma bate com o que foi pago.`});
+}
+// ---------- Pagamentos da quinzena por obra (o que é pago no fechamento de cada quinzena, já pago ou a pagar) ----------
+const qDeDataStr=ds=>{const d=lerData(String(ds||'').split(' ')[0]);if(!d)return 2;return d.getFullYear()*12+d.getMonth()>ANO*12+MES?2:d.getDate()<=15?1:2};
+function pagQuinzenaDe(f,q){
+  const it=[],z=()=>({esp:0,alim:0,livre:0,natal:0,banco:0,cesta:0}),add=(nome,pago,data,v,bf)=>{const o={...z(),...v,nome,pago,data,bf};if(Object.keys(z()).some(k=>o[k]>.004))it.push(o)};
+  const qk=q===1?'q1':'q2';
+  // salário da folha (mensalista): pela conta escolhida; pagos em outra data, cada um pela sua conta
+  const fo=S.folha?.[f.id];if(fo&&(+fo[qk]||0)>0){const ex=(fo.extras||[]).filter(x=>x.q===qk),dc=k=>/esp[eé]cie/i.test(k||'')?'esp':'banco';
+    const normal=r2((+fo[qk]||0)-ex.reduce((s,x)=>s+(+x.valor||0),0));
+    if(normal>0)add(`Salário (folha) · ${esc(f.conta||'sem conta')}`,true,pagData(empresaDe(f),f.conta||'',qk)||'',{[dc(f.conta)]:normal});
+    for(const x of ex)add(`Salário pago em outra data · ${esc(x.conta||f.conta||'sem conta')}`,true,x.data,{[dc(x.conta||f.conta)]:+x.valor||0})}
+  // avulso: diárias ou salário do avulso por prazo da quinzena (espécie e cartões Alelo)
+  if(temAvulso(f)){const x=S.qf[q]?.[f.id];
+    if(x){const pa=alPartes(x);add(x.prazo?'Salário (avulso por prazo)':'Diárias',true,String(x.quando||'').split(' ')[0],{esp:r2((+x.valor||0)-pa.alim-pa.livre),alim:pa.alim,livre:pa.livre})}
+    else{const vq=valorQ(f,q);if(vq.valor>0){const sg=aleloSug(f,q,vq);add(vq.prazo?'Salário (avulso por prazo)':'Diárias',false,'',{esp:r2(vq.valor-sg.alim-sg.livre),alim:sg.alim,livre:sg.livre})}}}
+  // adiantamento para despesas
+  const av=f.adiantAv;if(av&&av.comp===COMP&&qDeDataStr(av.data)===q)add('Adiantamento para despesas',true,av.data,{esp:av.valor});
+  // recibo de entrada (auxílio-transporte dos dias restantes de quem foi registrado no mês), pela forma do acordo
+  const ad=calcAdiant(f);if(ad&&ad.total>0&&comoMens(f)){const ef=entradaFormas(f,ad);
+    if(f.adiantQuando){if(qDeDataStr(f.adiantQuando)===q)add('Auxílio de entrada',true,String(f.adiantQuando).split(' ')[0],ef)}
+    else if((ad.de<=15?1:2)===q)add('Auxílio de entrada',false,'',ef)}
+  if(temCestaReg(f)&&(f.cestaReg.de<=15?1:2)===q)add('Cesta básica (registro)',true,`${dd(f.cestaReg.de)}/${ANO}`,{cesta:valorCesta(f)});
+  // fechamento do mês (2ª quinzena): bonificação do mês e benefícios do mês seguinte, cada um na forma; e a cesta
+  if(q===2&&comoMens(f)){const fe=S.fechF[f.id];
+    const soma=bf=>{const r=z();for(const k in bf)for(const m of ['esp','alim','livre','natal'])r[m]+=bf[k][m]||0;return r};
+    if(fe&&fe.aux!=null){{const bf=benFormas(fe,pgDoFech(f,fe,COMP));add('Fechamento do mês (benefícios)',true,String(fe.quando||'').split(' ')[0],soma(bf),bf)}if(fe.cesta)add('Cesta básica',true,String(fe.quando||'').split(' ')[0],{cesta:fe.cestaValor!=null?+fe.cestaValor:valorCesta(f)})}
+    else if(!fe){const c=calc(f),aux=auxTotal(c);
+      if(aux>0){const itens=Object.fromEntries(Object.keys(BEN_NOMES).map(k=>[k,c.itens[k]?.valor||0])),alelo=aleloPadrao(f,aux);{const bf=benFormas({itens,alelo,aux},acordo(f).pg||{});add('Fechamento do mês (benefícios)',false,'',soma(bf),bf)}}
+      if(acordo(f).cesta&&!saidaDia(f))add('Cesta básica',false,'',{cesta:valorCesta(f)})}}
+  return it;
+}
+const PQ_TIPOS={tudo:['Tudo',['esp','alim','livre','natal','banco','cesta']],esp:['Só espécie',['esp']],alelo:['Só Alelo',['alim','livre']],natal:['Só NatalCard',['natal']]};
+const PQ_COLS={esp:'Espécie',alim:'Alelo Alimentação',livre:'Alelo Saldo Livre',natal:'NatalCard',banco:'Conta bancária',cesta:'Cesta básica'};
+function pagQFormHTML(){
+  return `<form id="pagQForm" class="mes-form"><b>Pagamentos da quinzena por obra · ${MES_NOME}</b>
+      <select name="esc" aria-label="Obra ou empresa">${opcoesRel()}</select>
+      <select name="q" aria-label="Quinzena"><option value="1" ${S.pagQ==='1'?'selected':''}>1ª quinzena</option><option value="2" ${S.pagQ!=='1'?'selected':''}>2ª quinzena (com o fechamento)</option></select>
+      <select name="tipo" aria-label="Forma">${Object.entries(PQ_TIPOS).map(([k,[l]])=>`<option value="${k}" ${S.pagQTipo===k?'selected':''}>${l}</option>`).join('')}</select>
+      <button class="btn primary" type="submit">Gerar relatório</button><button class="btn" type="button" data-pagqfechar="1">Fechar</button></form>`;
+}
+function relatorioPagQuinzena(escolha,q,tipo){
+  const {tipo:tp,val,fs,titulo}=filtroRel(escolha),E=EMPRESAS[tp==='emp'?val:tp==='obra'?OBRAS[val]?.empresa:'CONARTE']||{};
+  const [nomeT,cs]=PQ_TIPOS[tipo]||PQ_TIPOS.tudo,soConf=tipo!=='tudo';
+  const vals=x=>cs.reduce((s,k)=>s+(x[k]||0),0);
+  const porObra=new Map();
+  for(const f of fs.slice().sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'))){const its=pagQuinzenaDe(f,q).filter(x=>vals(x)>.004);if(!its.length)continue;
+    const k=lotacao(f,q===1?15:NDIAS);(porObra.get(k)||porObra.set(k,[]).get(k)).push({f,its})}
+  const td=v=>`<td>${v>.004?brl(v):'—'}</td>`,tot=()=>({pago:0,apagar:0,...Object.fromEntries(cs.map(k=>[k,0]))});
+  const acum=(t,x)=>{for(const k of cs)t[k]+=x[k]||0;t[vals(x)&&x.pago?'pago':'apagar']+=vals(x)};
+  const linhaTot=(rot,t,cls)=>`<tr class="${cls}"><td colspan="3">${rot}</td>${cs.map(k=>td(t[k])).join('')}<td>${brl(t.pago+t.apagar)}</td>${soConf?'<td></td>':''}</tr>`;
+  let corpo='';const T=tot();
+  for(const [k,ls] of [...porObra].sort((a,b)=>(OBRAS[a[0]]?.nome||'').localeCompare(OBRAS[b[0]]?.nome||''))){const t=tot();
+    corpo+=`<tr class="grupo"><td colspan="${cs.length+4+(soConf?1:0)}">${esc(OBRAS[k]?.nome||k)} · ${esc(OBRAS[k]?.empresa||'')}</td></tr>`;
+    for(const {f,its} of ls)its.forEach((x,i)=>{acum(t,x);acum(T,x);
+      corpo+=`<tr><td>${i?'':`<b>${esc(f.nome)}</b><br><span class="sub">${esc(f.funcao)}${f.cpf?' · '+esc(f.cpf):''}</span>`}</td><td style="text-align:left;white-space:normal">${x.nome}${x.bf?`<br><span class="sub">${Object.keys(BEN_NOMES).map(b=>{const v=cs.reduce((s,m)=>s+(x.bf[b]?.[m]||0),0);return v>.004?`${BEN_NOMES[b]} ${brl(v)}`:''}).filter(Boolean).join(' · ')}</span>`:''}</td><td style="text-align:left">${x.pago?`pago${x.data?' em '+esc(x.data.slice(0,5)):''}`:'<b>a pagar</b>'}</td>${cs.map(k=>td(x[k])).join('')}<td>${brl(vals(x))}</td>${soConf?'<td>☐</td>':''}</tr>`});
+    corpo+=linhaTot(`Subtotal ${esc(OBRAS[k]?.nome||k)}`,t,'subtot')}
+  const resumo=`<p style="margin:10px 0 0;font-size:12px"><b>Já pago: ${brl(T.pago)}</b> · <b>A pagar: ${brl(T.apagar)}</b> · Total: ${brl(T.pago+T.apagar)}</p>`;
+  janelaRelatorio({titulo:`Pagamentos da ${q===1?'1ª':'2ª'} quinzena · ${nomeT} · ${titulo}`,meta:`Competência ${MES_NOME} · ${[...porObra.values()].reduce((s,l)=>s+l.length,0)} funcionário(s)`,logo:E.logo,deitado:true,
+    tabela:`<table><thead><tr><th style="width:16%">Funcionário</th><th style="text-align:left">Pagamento</th><th style="text-align:left">Situação</th>${cs.map(k=>`<th>${PQ_COLS[k]}</th>`).join('')}<th>Total</th>${soConf?'<th>Conferido</th>':''}</tr></thead><tbody>${corpo||`<tr><td colspan="${cs.length+4}">Nenhum pagamento ${nomeT==='Tudo'?'':nomeT.toLowerCase().replace('só ','em ')+' '}nesta quinzena para a seleção.</td></tr>`}</tbody><tfoot>${linhaTot('Total',T,'')}</tfoot></table>${resumo}`,
+    nota:`${q===1?'1ª quinzena: salário da folha (adiantamento), diárias e salário do avulso por prazo, adiantamento para despesas e auxílio de entrada.':'2ª quinzena: salário da folha, diárias e salário do avulso por prazo e o fechamento do mês (bonificação de '+MES_CURTO+' e ajuda de custo, café, alimentação e passagens de '+PROX_NOME+', cada um na forma do acordo; cartões ajustados no fechamento valem depois de fechar) e a cesta.'} "A pagar" = ainda não fechado no sistema (valor previsto). Funcionários agrupados pela obra onde estão lotados no fim da quinzena. Salário da folha só aparece depois de importado.`});
 }
 function relatorioPagamentos(escolha,forma){
   if(forma==='beneficios')return relatorioBeneficios(escolha);
@@ -2243,6 +2303,7 @@ $('#view').addEventListener('submit',e=>{
     S.extraEdit=null;render();return toast(`Registrado: ${brl(v)} da quinzena de ${f.nome} pagos em ${data}.`);
   }
   if(fm.id==='pagForm'){S.pagForma=fm.forma.value;return relatorioPagamentos(fm.esc.value,fm.forma.value)}
+  if(fm.id==='pagQForm'){S.pagQ=fm.q.value;S.pagQTipo=fm.tipo.value;return relatorioPagQuinzena(fm.esc.value,+fm.q.value,fm.tipo.value)}
   if(fm.id==='faltasForm'){
     const de=lerData(fm.de.value),ate=lerData(fm.ate.value);
     if(!de||!ate)return toast('Informe as duas datas no formato DD/MM/AAAA.');
@@ -3035,6 +3096,8 @@ $('#view').addEventListener('click',e=>{
   if(e.target.closest('[data-relimp]'))return imprimirRelatorios();
   if(e.target.closest('[data-pagabrir]')){S.pagForm=!S.pagForm;return render()}
   if(e.target.closest('[data-pagfechar]')){S.pagForm=false;return render()}
+  if(e.target.closest('[data-pagqabrir]')){S.pagQForm=!S.pagQForm;return render()}
+  if(e.target.closest('[data-pagqfechar]')){S.pagQForm=false;return render()}
   const rd=e.target.closest('[data-reldia]');
   if(rd){const v=rd.dataset.reldia;S.relDia=v==='hoje'?diaHoje():Math.min(NDIAS,Math.max(1,diaRef()+(+v)));S.relDiaComp=COMP;return render()}
   const rc=e.target.closest('[data-recibos]');
