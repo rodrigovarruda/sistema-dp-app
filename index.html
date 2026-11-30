@@ -1067,16 +1067,18 @@ function pagQuinzenaDe(f,q){
   // adiantamento para despesas
   const av=f.adiantAv;if(av&&av.comp===COMP&&qDeDataStr(av.data)===q)add('Adiantamento para despesas',true,av.data,{esp:av.valor});
   // recibo de entrada (auxílio-transporte dos dias restantes de quem foi registrado no mês), pela forma do acordo
-  const ad=calcAdiant(f);if(ad&&ad.total>0&&comoMens(f)){const ef=entradaFormas(f,ad);
-    if(f.adiantQuando){if(qDeDataStr(f.adiantQuando)===q)add('Auxílio de entrada',true,String(f.adiantQuando).split(' ')[0],ef)}
-    else if((ad.de<=15?1:2)===q)add('Auxílio de entrada',false,'',ef)}
+  // um item por benefício do recibo de entrada, cada um na forma do acordo
+  const ad=calcAdiant(f);if(ad&&ad.total>0&&comoMens(f)){const pg=acordo(f).pg||{},dst=k=>{const d=pg[k==='transp'?'tarifa':k];return d==='alim'||d==='livre'||d==='natal'?d:'esp'};
+    const vale=f.adiantQuando?qDeDataStr(f.adiantQuando)===q:(ad.de<=15?1:2)===q;
+    if(vale)for(const x of ad.itens)add(`${x.nome} (auxílio de entrada)`,!!f.adiantQuando,f.adiantQuando?String(f.adiantQuando).split(' ')[0]:'',{[dst(x.k)]:x.valor})}
   if(temCestaReg(f)&&(f.cestaReg.de<=15?1:2)===q)add('Cesta básica (registro)',true,`${dd(f.cestaReg.de)}/${ANO}`,{cesta:valorCesta(f)});
   // fechamento do mês (2ª quinzena): bonificação do mês e benefícios do mês seguinte, cada um na forma; e a cesta
   if(q===2&&comoMens(f)){const fe=S.fechF[f.id];
-    const soma=bf=>{const r=z();for(const k in bf)for(const m of ['esp','alim','livre','natal'])r[m]+=bf[k][m]||0;return r};
-    if(fe&&fe.aux!=null){{const bf=benFormas(fe,pgDoFech(f,fe,COMP));add('Fechamento do mês (benefícios)',true,String(fe.quando||'').split(' ')[0],soma(bf),bf)}if(fe.cesta)add('Cesta básica',true,String(fe.quando||'').split(' ')[0],{cesta:fe.cestaValor!=null?+fe.cestaValor:valorCesta(f)})}
+    // um item por benefício do fechamento (bonificação, ajuda de custo, café, alimentação, passagens), cada um na sua forma
+    const porBen=(bf,pago,data)=>{for(const k of Object.keys(BEN_NOMES)){const b=bf[k];if(!b)continue;add(`${BEN_NOMES[k]} (fechamento)`,pago,data,{esp:b.esp||0,alim:b.alim||0,livre:b.livre||0,natal:b.natal||0})}};
+    if(fe&&fe.aux!=null){porBen(benFormas(fe,pgDoFech(f,fe,COMP)),true,String(fe.quando||'').split(' ')[0]);if(fe.cesta)add('Cesta básica',true,String(fe.quando||'').split(' ')[0],{cesta:fe.cestaValor!=null?+fe.cestaValor:valorCesta(f)})}
     else if(!fe){const c=calc(f),aux=auxTotal(c);
-      if(aux>0){const itens=Object.fromEntries(Object.keys(BEN_NOMES).map(k=>[k,c.itens[k]?.valor||0])),alelo=aleloPadrao(f,aux);{const bf=benFormas({itens,alelo,aux},acordo(f).pg||{});add('Fechamento do mês (benefícios)',false,'',soma(bf),bf)}}
+      if(aux>0){const itens=Object.fromEntries(Object.keys(BEN_NOMES).map(k=>[k,c.itens[k]?.valor||0])),alelo=aleloPadrao(f,aux);porBen(benFormas({itens,alelo,aux},acordo(f).pg||{}),false,'')}
       if(acordo(f).cesta&&!saidaDia(f))add('Cesta básica',false,'',{cesta:valorCesta(f)})}}
   return it;
 }
@@ -1099,14 +1101,16 @@ function relatorioPagQuinzena(escolha,q,tipo){
   const td=v=>`<td>${v>.004?brl(v):'—'}</td>`,tot=()=>({pago:0,apagar:0,...Object.fromEntries(cs.map(k=>[k,0]))});
   const acum=(t,x)=>{for(const k of cs)t[k]+=x[k]||0;t[vals(x)&&x.pago?'pago':'apagar']+=vals(x)};
   const linhaTot=(rot,t,cls)=>`<tr class="${cls}"><td colspan="3">${rot}</td>${cs.map(k=>td(t[k])).join('')}<td>${brl(t.pago+t.apagar)}</td>${soConf?'<td></td>':''}</tr>`;
-  let corpo='';const T=tot();
+  let corpo='';const T=tot(),plan=[['Obra','Empresa','Funcionário','CPF','Função','Pagamento','Situação','Data',...cs.map(k=>PQ_COLS[k]),'Total']];
   for(const [k,ls] of [...porObra].sort((a,b)=>(OBRAS[a[0]]?.nome||'').localeCompare(OBRAS[b[0]]?.nome||''))){const t=tot();
     corpo+=`<tr class="grupo"><td colspan="${cs.length+4+(soConf?1:0)}">${esc(OBRAS[k]?.nome||k)} · ${esc(OBRAS[k]?.empresa||'')}</td></tr>`;
     for(const {f,its} of ls)its.forEach((x,i)=>{acum(t,x);acum(T,x);
+      plan.push([OBRAS[k]?.nome||k,OBRAS[k]?.empresa||'',f.nome,f.cpf||'',f.funcao,String(x.nome).replace(/<[^>]+>/g,'').replace(/&amp;/g,'&'),x.pago?'pago':'a pagar',x.data||'',...cs.map(c2=>r2(x[c2]||0)),r2(vals(x))]);
       corpo+=`<tr><td>${i?'':`<b>${esc(f.nome)}</b><br><span class="sub">${esc(f.funcao)}${f.cpf?' · '+esc(f.cpf):''}</span>`}</td><td style="text-align:left;white-space:normal">${x.nome}${x.bf?`<br><span class="sub">${Object.keys(BEN_NOMES).map(b=>{const v=cs.reduce((s,m)=>s+(x.bf[b]?.[m]||0),0);return v>.004?`${BEN_NOMES[b]} ${brl(v)}`:''}).filter(Boolean).join(' · ')}</span>`:''}</td><td style="text-align:left">${x.pago?`pago${x.data?' em '+esc(x.data.slice(0,5)):''}`:'<b>a pagar</b>'}</td>${cs.map(k=>td(x[k])).join('')}<td>${brl(vals(x))}</td>${soConf?'<td>☐</td>':''}</tr>`});
     corpo+=linhaTot(`Subtotal ${esc(OBRAS[k]?.nome||k)}`,t,'subtot')}
   const resumo=`<p style="margin:10px 0 0;font-size:12px"><b>Já pago: ${brl(T.pago)}</b> · <b>A pagar: ${brl(T.apagar)}</b> · Total: ${brl(T.pago+T.apagar)}</p>`;
-  janelaRelatorio({titulo:`Pagamentos da ${q===1?'1ª':'2ª'} quinzena · ${nomeT} · ${titulo}`,meta:`Competência ${MES_NOME} · ${[...porObra.values()].reduce((s,l)=>s+l.length,0)} funcionário(s)`,logo:E.logo,deitado:true,
+  plan.push(['Total','','','','','','','',...cs.map(c2=>r2(T[c2])),r2(T.pago+T.apagar)]);
+  janelaRelatorio({planilha:{arquivo:`pagamentos ${q}a quinzena ${COMP} ${nomeT} ${titulo}`.replace(/[^\wÀ-ÿ\- ]+/g,'').replace(/\s+/g,' ').trim(),linhas:plan},titulo:`Pagamentos da ${q===1?'1ª':'2ª'} quinzena · ${nomeT} · ${titulo}`,meta:`Competência ${MES_NOME} · ${[...porObra.values()].reduce((s,l)=>s+l.length,0)} funcionário(s)`,logo:E.logo,deitado:true,
     tabela:`<table><thead><tr><th style="width:16%">Funcionário</th><th style="text-align:left">Pagamento</th><th style="text-align:left">Situação</th>${cs.map(k=>`<th>${PQ_COLS[k]}</th>`).join('')}<th>Total</th>${soConf?'<th>Conferido</th>':''}</tr></thead><tbody>${corpo||`<tr><td colspan="${cs.length+4}">Nenhum pagamento ${nomeT==='Tudo'?'':nomeT.toLowerCase().replace('só ','em ')+' '}nesta quinzena para a seleção.</td></tr>`}</tbody><tfoot>${linhaTot('Total',T,'')}</tfoot></table>${resumo}`,
     nota:`${q===1?'1ª quinzena: salário da folha (adiantamento), diárias e salário do avulso por prazo, adiantamento para despesas e auxílio de entrada.':'2ª quinzena: salário da folha, diárias e salário do avulso por prazo e o fechamento do mês (bonificação de '+MES_CURTO+' e ajuda de custo, café, alimentação e passagens de '+PROX_NOME+', cada um na forma do acordo; cartões ajustados no fechamento valem depois de fechar) e a cesta.'} "A pagar" = ainda não fechado no sistema (valor previsto). Funcionários agrupados pela obra onde estão lotados no fim da quinzena. Salário da folha só aparece depois de importado.`});
 }
@@ -1745,7 +1749,9 @@ function relatorioFaltas(de,ate,escolha,tipoRel){
     nota:`Contados os dias marcados no ponto: ${cods.map(c=>`${c} = ${CODES[c].l.toLowerCase()}`).join('; ')}.${cods.includes('F')?' Faltas justificadas lançadas como X não entram.':''}${semDados.size?` <b>Atenção: sem ponto lançado no sistema em ${[...semDados].join(', ')}; esses dias não foram considerados.</b>`:''}`});
 }
 // Abre um relatório pronto para imprimir numa aba própria (cabeçalho com logo, tabela e nota)
-function janelaRelatorio({titulo,meta,logo,tabela,nota,deitado}){
+// planilha = {arquivo, linhas:[[...]]}: botão "Baixar Excel" (CSV com ; e acentos, abre direto no Excel)
+const csvDe=linhas=>'﻿'+linhas.map(l=>l.map(v=>{const s=typeof v==='number'?v.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2,useGrouping:false}):String(v??'');return /[;"\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s}).join(';')).join('\r\n');
+function janelaRelatorio({titulo,meta,logo,tabela,nota,deitado,planilha}){
   const agora=new Date(),quando=agora.toLocaleDateString('pt-BR')+' '+agora.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
   const w=window.open('','_blank');if(!w)return toast('O navegador bloqueou a nova aba. Libere as janelas pop-up para imprimir o relatório.');
   const fonte=document.querySelector('link[href*="fonts.googleapis"]')?.href||'';
@@ -1761,8 +1767,9 @@ function janelaRelatorio({titulo,meta,logo,tabela,nota,deitado}){
     tr.grupo td{font-weight:700;font-size:12px;background:#eee;border-bottom:1px solid #000;padding-top:8px}
     tr.subtot td{font-weight:700;border-bottom:1px solid #000}tfoot td{font-weight:700;border-top:2px solid #000;border-bottom:0;font-size:12px}
     .nota{margin-top:10px;color:#444;font-size:9.5px}
+    .barra a{font:inherit;font-size:13px;font-weight:700;padding:7px 14px;border:1px solid #a85d1c;border-radius:6px;background:#a85d1c;color:#fff;text-decoration:none}
     @media print{.barra{display:none}body{padding:0}}</style></head>
-    <body><div class="barra"><button class="pri" onclick="print()">Imprimir / salvar PDF</button><button onclick="close()">Fechar esta aba</button></div>
+    <body><div class="barra"><button class="pri" onclick="print()">Imprimir / salvar PDF</button>${planilha?`<a class="pri" download="${esc(planilha.arquivo)}.csv" href="data:text/csv;charset=utf-8,${encodeURIComponent(csvDe(planilha.linhas))}">Baixar Excel</a>`:''}<button onclick="close()">Fechar esta aba</button></div>
     <header>${logo?`<img src="${logo}" alt="Logomarca">`:''}<div><h1>${esc(titulo)}</h1><div class="meta">${meta} · emitido em ${quando} · Sistema DP</div></div></header>
     ${tabela}${nota?`<p class="nota">${nota}</p>`:''}</body></html>`);
   w.document.close();
