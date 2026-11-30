@@ -1053,37 +1053,39 @@ function relatorioBeneficios(escolha){
 // ---------- Pagamentos da quinzena por obra (o que é pago no fechamento de cada quinzena, já pago ou a pagar) ----------
 const qDeDataStr=ds=>{const d=lerData(String(ds||'').split(' ')[0]);if(!d)return 2;return d.getFullYear()*12+d.getMonth()>ANO*12+MES?2:d.getDate()<=15?1:2};
 function pagQuinzenaDe(f,q){
-  const it=[],z=()=>({esp:0,alim:0,livre:0,natal:0,banco:0,cesta:0}),add=(nome,pago,data,v,bf)=>{const o={...z(),...v,nome,pago,data,bf};if(Object.keys(z()).some(k=>o[k]>.004))it.push(o)};
+  // cada item: col = coluna do acordo (sal, adiant, bonif, ajuda, cafe, alim, transp, cesta), valores por forma, pago/a pagar
+  const it=[],z=()=>({esp:0,alim:0,livre:0,natal:0,banco:0,cesta:0}),add=(col,nome,pago,data,v)=>{const o={...z(),...v,col,nome,pago,data};if(Object.keys(z()).some(k=>o[k]>.004))it.push(o)};
   const qk=q===1?'q1':'q2';
   // salário da folha (mensalista): pela conta escolhida; pagos em outra data, cada um pela sua conta
   const fo=S.folha?.[f.id];if(fo&&(+fo[qk]||0)>0){const ex=(fo.extras||[]).filter(x=>x.q===qk),dc=k=>/esp[eé]cie/i.test(k||'')?'esp':'banco';
     const normal=r2((+fo[qk]||0)-ex.reduce((s,x)=>s+(+x.valor||0),0));
-    if(normal>0)add(`Salário (folha) · ${esc(f.conta||'sem conta')}`,true,pagData(empresaDe(f),f.conta||'',qk)||'',{[dc(f.conta)]:normal});
-    for(const x of ex)add(`Salário pago em outra data · ${esc(x.conta||f.conta||'sem conta')}`,true,x.data,{[dc(x.conta||f.conta)]:+x.valor||0})}
+    if(normal>0)add('sal',`Salário (folha) · ${f.conta||'sem conta'}`,true,pagData(empresaDe(f),f.conta||'',qk)||'',{[dc(f.conta)]:normal});
+    for(const x of ex)add('sal',`Salário pago em outra data · ${x.conta||f.conta||'sem conta'}`,true,x.data,{[dc(x.conta||f.conta)]:+x.valor||0})}
   // avulso: diárias ou salário do avulso por prazo da quinzena (espécie e cartões Alelo)
   if(temAvulso(f)){const x=S.qf[q]?.[f.id];
-    if(x){const pa=alPartes(x);add(x.prazo?'Salário (avulso por prazo)':'Diárias',true,String(x.quando||'').split(' ')[0],{esp:r2((+x.valor||0)-pa.alim-pa.livre),alim:pa.alim,livre:pa.livre})}
-    else{const vq=valorQ(f,q);if(vq.valor>0){const sg=aleloSug(f,q,vq);add(vq.prazo?'Salário (avulso por prazo)':'Diárias',false,'',{esp:r2(vq.valor-sg.alim-sg.livre),alim:sg.alim,livre:sg.livre})}}}
+    if(x){const pa=alPartes(x);add('sal',x.prazo?'Salário (avulso por prazo)':'Diárias',true,String(x.quando||'').split(' ')[0],{esp:r2((+x.valor||0)-pa.alim-pa.livre),alim:pa.alim,livre:pa.livre})}
+    else{const vq=valorQ(f,q);if(vq.valor>0){const sg=aleloSug(f,q,vq);add('sal',vq.prazo?'Salário (avulso por prazo)':'Diárias',false,'',{esp:r2(vq.valor-sg.alim-sg.livre),alim:sg.alim,livre:sg.livre})}}}
   // adiantamento para despesas
-  const av=f.adiantAv;if(av&&av.comp===COMP&&qDeDataStr(av.data)===q)add('Adiantamento para despesas',true,av.data,{esp:av.valor});
-  // recibo de entrada (auxílio-transporte dos dias restantes de quem foi registrado no mês), pela forma do acordo
-  // um item por benefício do recibo de entrada, cada um na forma do acordo
+  const av=f.adiantAv;if(av&&av.comp===COMP&&qDeDataStr(av.data)===q)add('adiant','Adiantamento para despesas',true,av.data,{esp:av.valor});
+  // recibo de entrada (auxílio dos dias restantes de quem foi registrado no mês): cada benefício na forma do acordo
   const ad=calcAdiant(f);if(ad&&ad.total>0&&comoMens(f)){const pg=acordo(f).pg||{},dst=k=>{const d=pg[k==='transp'?'tarifa':k];return d==='alim'||d==='livre'||d==='natal'?d:'esp'};
     const vale=f.adiantQuando?qDeDataStr(f.adiantQuando)===q:(ad.de<=15?1:2)===q;
-    if(vale)for(const x of ad.itens)add(`${x.nome} (auxílio de entrada)`,!!f.adiantQuando,f.adiantQuando?String(f.adiantQuando).split(' ')[0]:'',{[dst(x.k)]:x.valor})}
-  if(temCestaReg(f)&&(f.cestaReg.de<=15?1:2)===q)add('Cesta básica (registro)',true,`${dd(f.cestaReg.de)}/${ANO}`,{cesta:valorCesta(f)});
-  // fechamento do mês (2ª quinzena): bonificação do mês e benefícios do mês seguinte, cada um na forma; e a cesta
+    if(vale)for(const x of ad.itens)add(x.k,`${x.nome} (auxílio de entrada)`,!!f.adiantQuando,f.adiantQuando?String(f.adiantQuando).split(' ')[0]:'',{[dst(x.k)]:x.valor})}
+  if(temCestaReg(f)&&(f.cestaReg.de<=15?1:2)===q)add('cesta','Cesta básica (registro)',true,`${dd(f.cestaReg.de)}/${ANO}`,{cesta:valorCesta(f)});
+  // fechamento do mês (2ª quinzena): cada benefício do acordo na sua forma, e a cesta
   if(q===2&&comoMens(f)){const fe=S.fechF[f.id];
-    // um item por benefício do fechamento (bonificação, ajuda de custo, café, alimentação, passagens), cada um na sua forma
-    const porBen=(bf,pago,data)=>{for(const k of Object.keys(BEN_NOMES)){const b=bf[k];if(!b)continue;add(`${BEN_NOMES[k]} (fechamento)`,pago,data,{esp:b.esp||0,alim:b.alim||0,livre:b.livre||0,natal:b.natal||0})}};
-    if(fe&&fe.aux!=null){porBen(benFormas(fe,pgDoFech(f,fe,COMP)),true,String(fe.quando||'').split(' ')[0]);if(fe.cesta)add('Cesta básica',true,String(fe.quando||'').split(' ')[0],{cesta:fe.cestaValor!=null?+fe.cestaValor:valorCesta(f)})}
+    const porBen=(bf,pago,data)=>{for(const k of Object.keys(BEN_NOMES)){const b=bf[k];if(b)add(k,`${BEN_NOMES[k]} (fechamento)`,pago,data,{esp:b.esp||0,alim:b.alim||0,livre:b.livre||0,natal:b.natal||0})}};
+    if(fe&&fe.aux!=null){const d=String(fe.quando||'').split(' ')[0];porBen(benFormas(fe,pgDoFech(f,fe,COMP)),true,d);if(fe.cesta)add('cesta','Cesta básica',true,d,{cesta:fe.cestaValor!=null?+fe.cestaValor:valorCesta(f)})}
     else if(!fe){const c=calc(f),aux=auxTotal(c);
       if(aux>0){const itens=Object.fromEntries(Object.keys(BEN_NOMES).map(k=>[k,c.itens[k]?.valor||0])),alelo=aleloPadrao(f,aux);porBen(benFormas({itens,alelo,aux},acordo(f).pg||{}),false,'')}
-      if(acordo(f).cesta&&!saidaDia(f))add('Cesta básica',false,'',{cesta:valorCesta(f)})}}
+      if(acordo(f).cesta&&!saidaDia(f))add('cesta','Cesta básica',false,'',{cesta:valorCesta(f)})}}
   return it;
 }
 const PQ_TIPOS={tudo:['Tudo',['esp','alim','livre','natal','banco','cesta']],esp:['Só espécie',['esp']],alelo:['Só Alelo',['alim','livre']],natal:['Só NatalCard',['natal']]};
 const PQ_COLS={esp:'Espécie',alim:'Alelo Alimentação',livre:'Alelo Saldo Livre',natal:'NatalCard',banco:'Conta bancária',cesta:'Cesta básica'};
+const PQ_FORMA_CURTA={esp:'espécie',alim:'Alelo Alim.',livre:'Alelo Livre',natal:'NatalCard',banco:'conta',cesta:'cesta'};
+// colunas do acordo no relatório (uma por item do acordo)
+const PQ_ITENS=[['sal','Salário / diárias'],['adiant','Adiant. despesas'],['bonif','Bonificação'],['ajuda','Ajuda de custo'],['cafe','Auxílio café'],['alim','Alimentação'],['transp','Passagens'],['cesta','Cesta básica']];
 function pagQFormHTML(){
   return `<form id="pagQForm" class="mes-form"><b>Pagamentos da quinzena por obra · ${MES_NOME}</b>
       <select name="esc" aria-label="Obra ou empresa">${opcoesRel()}</select>
@@ -1095,24 +1097,38 @@ function relatorioPagQuinzena(escolha,q,tipo){
   const {tipo:tp,val,fs,titulo}=filtroRel(escolha),E=EMPRESAS[tp==='emp'?val:tp==='obra'?OBRAS[val]?.empresa:'CONARTE']||{};
   const [nomeT,cs]=PQ_TIPOS[tipo]||PQ_TIPOS.tudo,soConf=tipo!=='tudo';
   const vals=x=>cs.reduce((s,k)=>s+(x[k]||0),0);
+  // por funcionário: cada coluna do acordo soma os itens dela, guardando as formas e se há algo a pagar
   const porObra=new Map();
   for(const f of fs.slice().sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR'))){const its=pagQuinzenaDe(f,q).filter(x=>vals(x)>.004);if(!its.length)continue;
-    const k=lotacao(f,q===1?15:NDIAS);(porObra.get(k)||porObra.set(k,[]).get(k)).push({f,its})}
-  const td=v=>`<td>${v>.004?brl(v):'—'}</td>`,tot=()=>({pago:0,apagar:0,...Object.fromEntries(cs.map(k=>[k,0]))});
-  const acum=(t,x)=>{for(const k of cs)t[k]+=x[k]||0;t[vals(x)&&x.pago?'pago':'apagar']+=vals(x)};
-  const linhaTot=(rot,t,cls)=>`<tr class="${cls}"><td colspan="3">${rot}</td>${cs.map(k=>td(t[k])).join('')}<td>${brl(t.pago+t.apagar)}</td>${soConf?'<td></td>':''}</tr>`;
-  let corpo='';const T=tot(),plan=[['Obra','Empresa','Funcionário','CPF','Função','Pagamento','Situação','Data',...cs.map(k=>PQ_COLS[k]),'Total']];
-  for(const [k,ls] of [...porObra].sort((a,b)=>(OBRAS[a[0]]?.nome||'').localeCompare(OBRAS[b[0]]?.nome||''))){const t=tot();
-    corpo+=`<tr class="grupo"><td colspan="${cs.length+4+(soConf?1:0)}">${esc(OBRAS[k]?.nome||k)} · ${esc(OBRAS[k]?.empresa||'')}</td></tr>`;
-    for(const {f,its} of ls)its.forEach((x,i)=>{acum(t,x);acum(T,x);
-      plan.push([OBRAS[k]?.nome||k,OBRAS[k]?.empresa||'',f.nome,f.cpf||'',f.funcao,String(x.nome).replace(/<[^>]+>/g,'').replace(/&amp;/g,'&'),x.pago?'pago':'a pagar',x.data||'',...cs.map(c2=>r2(x[c2]||0)),r2(vals(x))]);
-      corpo+=`<tr><td>${i?'':`<b>${esc(f.nome)}</b><br><span class="sub">${esc(f.funcao)}${f.cpf?' · '+esc(f.cpf):''}</span>`}</td><td style="text-align:left;white-space:normal">${x.nome}${x.bf?`<br><span class="sub">${Object.keys(BEN_NOMES).map(b=>{const v=cs.reduce((s,m)=>s+(x.bf[b]?.[m]||0),0);return v>.004?`${BEN_NOMES[b]} ${brl(v)}`:''}).filter(Boolean).join(' · ')}</span>`:''}</td><td style="text-align:left">${x.pago?`pago${x.data?' em '+esc(x.data.slice(0,5)):''}`:'<b>a pagar</b>'}</td>${cs.map(k=>td(x[k])).join('')}<td>${brl(vals(x))}</td>${soConf?'<td>☐</td>':''}</tr>`});
-    corpo+=linhaTot(`Subtotal ${esc(OBRAS[k]?.nome||k)}`,t,'subtot')}
-  const resumo=`<p style="margin:10px 0 0;font-size:12px"><b>Já pago: ${brl(T.pago)}</b> · <b>A pagar: ${brl(T.apagar)}</b> · Total: ${brl(T.pago+T.apagar)}</p>`;
-  plan.push(['Total','','','','','','','',...cs.map(c2=>r2(T[c2])),r2(T.pago+T.apagar)]);
-  janelaRelatorio({planilha:{arquivo:`pagamentos ${q}a quinzena ${COMP} ${nomeT} ${titulo}`.replace(/[^\wÀ-ÿ\- ]+/g,'').replace(/\s+/g,' ').trim(),linhas:plan},titulo:`Pagamentos da ${q===1?'1ª':'2ª'} quinzena · ${nomeT} · ${titulo}`,meta:`Competência ${MES_NOME} · ${[...porObra.values()].reduce((s,l)=>s+l.length,0)} funcionário(s)`,logo:E.logo,deitado:true,
-    tabela:`<table><thead><tr><th style="width:16%">Funcionário</th><th style="text-align:left">Pagamento</th><th style="text-align:left">Situação</th>${cs.map(k=>`<th>${PQ_COLS[k]}</th>`).join('')}<th>Total</th>${soConf?'<th>Conferido</th>':''}</tr></thead><tbody>${corpo||`<tr><td colspan="${cs.length+4}">Nenhum pagamento ${nomeT==='Tudo'?'':nomeT.toLowerCase().replace('só ','em ')+' '}nesta quinzena para a seleção.</td></tr>`}</tbody><tfoot>${linhaTot('Total',T,'')}</tfoot></table>${resumo}`,
-    nota:`${q===1?'1ª quinzena: salário da folha (adiantamento), diárias e salário do avulso por prazo, adiantamento para despesas e auxílio de entrada.':'2ª quinzena: salário da folha, diárias e salário do avulso por prazo e o fechamento do mês (bonificação de '+MES_CURTO+' e ajuda de custo, café, alimentação e passagens de '+PROX_NOME+', cada um na forma do acordo; cartões ajustados no fechamento valem depois de fechar) e a cesta.'} "A pagar" = ainda não fechado no sistema (valor previsto). Funcionários agrupados pela obra onde estão lotados no fim da quinzena. Salário da folha só aparece depois de importado.`});
+    const cel={};for(const x of its){const c=cel[x.col]=cel[x.col]||{v:0,apagar:0,fm:{}};const v=vals(x);c.v+=v;if(!x.pago)c.apagar+=v;for(const m of cs)if(x[m]>.004)c.fm[m]=(c.fm[m]||0)+x[m]}
+    const k=lotacao(f,q===1?15:NDIAS);(porObra.get(k)||porObra.set(k,[]).get(k)).push({f,cel,tot:its.reduce((s,x)=>s+vals(x),0),apagar:its.filter(x=>!x.pago).reduce((s,x)=>s+vals(x),0)})}
+  const cols=PQ_ITENS.filter(([c])=>[...porObra.values()].some(l=>l.some(r=>r.cel[c])));
+  const cTd=c=>{if(!c)return '<td>—</td>';const fms=Object.entries(c.fm);
+    return `<td>${brl(c.v)}${!soConf||fms.length>1?`<br><span class="sub">${fms.map(([m,v])=>fms.length>1?`${PQ_FORMA_CURTA[m]} ${brl(v)}`:PQ_FORMA_CURTA[m]).join(' · ')}</span>`:''}${c.apagar>.004?`<br><span class="sub"><b>a pagar${c.apagar<c.v-.004?' '+brl(c.apagar):''}</b></span>`:''}</td>`};
+  const somaCols=ls=>{const t={tot:0,apagar:0};for(const r of ls){t.tot+=r.tot;t.apagar+=r.apagar;for(const [c] of cols)t[c]=(t[c]||0)+(r.cel[c]?.v||0)}return t};
+  const linhaTot=(rot,t,cls)=>`<tr class="${cls}"><td>${rot}</td>${cols.map(([c])=>`<td>${t[c]>.004?brl(t[c]):'—'}</td>`).join('')}<td>${brl(t.tot)}</td>${soConf?'<td></td>':''}</tr>`;
+  // planilha (Excel): uma linha por funcionário, uma coluna por item do acordo, e as formas no fim
+  const plan=[['Obra','Empresa','Funcionário','CPF','Função',...cols.map(([,l])=>l),...cs.map(k=>PQ_COLS[k]),'Total','A pagar']];
+  let corpo='';const todos=[];
+  for(const [k,ls] of [...porObra].sort((a,b)=>(OBRAS[a[0]]?.nome||'').localeCompare(OBRAS[b[0]]?.nome||''))){
+    corpo+=`<tr class="grupo"><td colspan="${cols.length+2+(soConf?1:0)}">${esc(OBRAS[k]?.nome||k)} · ${esc(OBRAS[k]?.empresa||'')}</td></tr>`;
+    for(const r of ls){todos.push(r);
+      corpo+=`<tr><td><b>${esc(r.f.nome)}</b><br><span class="sub">${esc(r.f.funcao)}${r.f.cpf?' · '+esc(r.f.cpf):''}</span></td>${cols.map(([c])=>cTd(r.cel[c])).join('')}<td><b>${brl(r.tot)}</b>${r.apagar>.004?`<br><span class="sub">a pagar ${brl(r.apagar)}</span>`:''}</td>${soConf?'<td>☐</td>':''}</tr>`;
+      const fmT=m=>Object.values(r.cel).reduce((s,c)=>s+(c.fm[m]||0),0);
+      plan.push([OBRAS[k]?.nome||k,OBRAS[k]?.empresa||'',r.f.nome,r.f.cpf||'',r.f.funcao,...cols.map(([c])=>r2(r.cel[c]?.v||0)),...cs.map(m=>r2(fmT(m))),r2(r.tot),r2(r.apagar)])}
+    corpo+=linhaTot(`Subtotal ${esc(OBRAS[k]?.nome||k)}`,somaCols(ls),'subtot')}
+  const T=somaCols(todos);
+  // total de cada item do acordo em cada forma (para conferir com o dinheiro, os cartões e os bancos)
+  const mat=cols.map(([c,l])=>{const fm={};for(const r of todos)for(const [m,v] of Object.entries(r.cel[c]?.fm||{}))fm[m]=(fm[m]||0)+v;return [l,fm]});
+  const resumo=todos.length?`<h3 style="margin:14px 0 6px;font-size:13px">Total de cada item por forma de pagamento</h3><table><thead><tr><th>Item</th>${cs.map(m=>`<th>${PQ_COLS[m]}</th>`).join('')}<th>Total</th></tr></thead><tbody>
+    ${mat.map(([l,fm])=>`<tr><td>${l}</td>${cs.map(m=>`<td>${fm[m]>.004?brl(fm[m]):'—'}</td>`).join('')}<td><b>${brl(Object.values(fm).reduce((s,v)=>s+v,0))}</b></td></tr>`).join('')}</tbody>
+    <tfoot><tr><td>Total</td>${cs.map(m=>`<td>${brl(mat.reduce((s,[,fm])=>s+(fm[m]||0),0))}</td>`).join('')}<td>${brl(T.tot)}</td></tr></tfoot></table>
+    <p style="margin:8px 0 0;font-size:12px"><b>Já pago: ${brl(T.tot-T.apagar)}</b> · <b>A pagar: ${brl(T.apagar)}</b> · Total: ${brl(T.tot)}</p>`:'';
+  plan.push(['Total','','','','',...cols.map(([c])=>r2(T[c]||0)),...cs.map(m=>r2(mat.reduce((s,[,fm])=>s+(fm[m]||0),0))),r2(T.tot),r2(T.apagar)]);
+  janelaRelatorio({planilha:{arquivo:`pagamentos ${q}a quinzena ${COMP} ${nomeT} ${titulo}`.replace(/[^\wÀ-ÿ\- ]+/g,'').replace(/\s+/g,' ').trim(),linhas:plan},
+    titulo:`Pagamentos da ${q===1?'1ª':'2ª'} quinzena · ${nomeT} · ${titulo}`,meta:`Competência ${MES_NOME} · ${todos.length} funcionário(s)`,logo:E.logo,deitado:true,
+    tabela:`<table><thead><tr><th style="width:18%">Funcionário</th>${cols.map(([,l])=>`<th>${l}</th>`).join('')}<th>Total</th>${soConf?'<th>Conferido</th>':''}</tr></thead><tbody>${corpo||`<tr><td colspan="${cols.length+2}">Nenhum pagamento ${nomeT==='Tudo'?'':nomeT.toLowerCase().replace('só ','em ')+' '}nesta quinzena para a seleção.</td></tr>`}</tbody><tfoot>${todos.length?linhaTot('Total',T,''):''}</tfoot></table>${resumo}`,
+    nota:`${q===1?'1ª quinzena: salário da folha (adiantamento), diárias e salário do avulso por prazo, adiantamento para despesas e auxílio de entrada.':'2ª quinzena: salário da folha, diárias e salário do avulso por prazo e o fechamento do mês (bonificação de '+MES_CURTO+' e ajuda de custo, café, alimentação e passagens de '+PROX_NOME+', cada um na forma do acordo; cartões ajustados no fechamento valem depois de fechar) e a cesta.'} Embaixo do valor, a forma de pagamento${soConf?' (quando há mais de uma)':''}; "a pagar" = ainda não fechado no sistema (valor previsto). Funcionários agrupados pela obra onde estão lotados no fim da quinzena. Salário da folha só aparece depois de importado.`});
 }
 function relatorioPagamentos(escolha,forma){
   if(forma==='beneficios')return relatorioBeneficios(escolha);
