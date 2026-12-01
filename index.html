@@ -554,8 +554,14 @@ const dd=d=>String(d).padStart(2,'0')+'/'+MM;
 const vincDia=(f,d)=>{let v=f.vh[0].vinc;for(const x of f.vh)if(x.de<=d)v=x.vinc;return v};
 const temAvulso=f=>f.vh.some(x=>x.vinc==='avulso');
 const VL={avulso:'Avulso',mensalista:'Mensalista'};
-const vincCurto=f=>f.vh.length>1?f.vh.map(x=>VL[x.vinc]).join(' → '):VL[f.vinc];
-const vincLongo=f=>f.vinc==='avulso'&&f.avulsoPrazo&&f.vh.length<=1?`Avulso por prazo até ${f.avulsoPrazo.ate}`:f.vh.length>1?f.vh.map((x,i)=>`${VL[x.vinc]} ${i?'desde '+dd(x.de):'até '+dd(f.vh[i+1].de-1)}`).join(' → '):VL[f.vinc];
+// contratado (sem carteira): mensalista com f.contrato={valor,forma:'mes'|'quinzena'}; não está na folha da contabilidade.
+// Marca ponto e recebe os benefícios do acordo; o valor do contrato sai pela conta escolhida (aba Salários) e não entra
+// no custo por obra (a nota fiscal vai para o Sienge).
+const ehContrato=f=>f.vinc==='mensalista'&&!!f.contrato&&+f.contrato.valor>0;
+// "folha" de um funcionário: a importada da contabilidade ou, para o contratado, o valor do contrato (sem gravar)
+function folhaDe(f){const fo=S.folha?.[f.id];if(!ehContrato(f)||!ativoNoMes(f))return fo;const v=+f.contrato.valor,q1=f.contrato.forma==='quinzena'?r2(v/2):0;return {...(fo||{}),q1,q2:r2(v-q1),contrato:true}}
+const vincCurto=f=>ehContrato(f)?'Contratado':f.vh.length>1?f.vh.map(x=>VL[x.vinc]).join(' → '):VL[f.vinc];
+const vincLongo=f=>ehContrato(f)&&f.vh.length<=1?"Contratado (sem carteira)":f.vinc==='avulso'&&f.avulsoPrazo&&f.vh.length<=1?`Avulso por prazo até ${f.avulsoPrazo.ate}`:f.vh.length>1?f.vh.map((x,i)=>`${VL[x.vinc]} ${i?'desde '+dd(x.de):'até '+dd(f.vh[i+1].de-1)}`).join(' → '):VL[f.vinc];
 function historico(f){
   const ev0=(f.eventos||[]).map(e=>({...e}));
   const ev=[{data:f.adm,txt:`${f.contrat.vinc==='avulso'?'Início do período de teste na':'Admitido na'} <b>${esc(f.contrat.empresa)}</b> como ${esc(f.contrat.funcao)} (${f.contrat.vinc==='avulso'?'avulso':'mensalista'}), contratado para a obra <b>${esc(OBRAS[f.contrat.obra].nome)}</b>`}];
@@ -798,7 +804,7 @@ function renderSalarios(){
     <div class="scroller"><table class="ben folha"><thead><tr><th>Conta</th><th>1ª quinzena · paga em</th><th>2ª quinzena · paga em</th></tr></thead><tbody>
     ${emps.flatMap(e=>{
       // total que sai de cada conta na data normal: quem recebe por ela, menos as partes pagas em outra data
-      const tq=(sel,q)=>{const ls=fs.filter(f=>empresaDe(f)===e&&sel(f));return {v:Math.round(ls.reduce((s,f)=>{const fo=S.folha[f.id]||{};return s+(+fo[q]||0)-somaExtras(fo,q)},0)*100)/100,n:ls.filter(f=>{const fo=S.folha[f.id]||{};return (+fo[q]||0)-somaExtras(fo,q)>.004}).length}};
+      const tq=(sel,q)=>{const ls=fs.filter(f=>empresaDe(f)===e&&sel(f));return {v:Math.round(ls.reduce((s,f)=>{const fo=folhaDe(f)||{};return s+(+fo[q]||0)-somaExtras(fo,q)},0)*100)/100,n:ls.filter(f=>{const fo=folhaDe(f)||{};return (+fo[q]||0)-somaExtras(fo,q)>.004}).length}};
       const soma=t=>t.v?`<span class="conta-soma"><b class="num">${brl(t.v)}</b><span class="hint">${t.n} funcionário(s)</span></span>`:'';
       // partes pagas em outra data saindo desta conta, somadas por data (aparecem na mesma célula, abaixo do pagamento normal)
       const outras=(conta,q)=>{const pd={};for(const f of fs){if(empresaDe(f)!==e)continue;for(const x of S.folha[f.id]?.extras||[])if(x.q===q&&(x.conta||'')===conta){(pd[x.data]=pd[x.data]||{v:0,n:0}).v+=+x.valor||0;pd[x.data].n++}}
@@ -831,7 +837,7 @@ function renderSalarios(){
       const linhas=contasDe(e).map(c=>{const di=q=>cel(c,q,dp?`<input type="text" class="folha-in" data-pagdata="${e}|${esc(c)}|${q}" data-date="1" inputmode="numeric" value="${pagData(e,c,q)}" placeholder="DD/MM/AAAA" aria-label="Data de pagamento ${q==='q1'?'1ª':'2ª'} quinzena ${esc(c)}">`:(pagData(e,c,q)||'—'));
         return `<tr><td><span class="emp-chip emp-${e}">${e}</span> <b>${esc(c)}</b></td><td>${di('q1')}</td><td>${di('q2')}</td></tr>`});
       const sc1=tq(f=>!f.conta,'q1'),sc2=tq(f=>!f.conta,'q2'),os1=outras('','q1'),os2=outras('','q2');
-      const semConta=fs.filter(f=>empresaDe(f)===e&&!f.conta&&((+S.folha[f.id]?.q1||0)||(+S.folha[f.id]?.q2||0)));
+      const semConta=fs.filter(f=>empresaDe(f)===e&&!f.conta&&((+folhaDe(f)?.q1||0)||(+folhaDe(f)?.q2||0)));
       for(const t of ['alim','livre','natal']){const a1=avEsp('q1',t),a2=avEsp('q2',t);if(a1||a2)linhas.push(`<tr><td><span class="emp-chip emp-${e}">${e}</span> <b>${({...ALELO_NOME,natal:'NatalCard'})[t]}</b><br><span class="hint">recargas: fechamento do mês e avulsos por prazo</span></td><td>${a1}</td><td>${a2}</td></tr>`)}
       if(!temEsp){const a1=avEsp('q1'),a2=avEsp('q2');if(a1||a2)linhas.push(`<tr><td><span class="emp-chip emp-${e}">${e}</span> <b>Espécie</b><br><span class="hint">dinheiro entregue (cadastre a conta "Espécie" na aba Empresas)</span></td><td>${a1}</td><td>${a2}</td></tr>`)}
       if(sc1.v||sc2.v||os1||os2)linhas.push(`<tr><td style="white-space:normal"><span class="emp-chip emp-${e}">${e}</span> <b style="color:var(--bad)">Sem conta escolhida</b>${semConta.length?`<br><span class="hint">Escolha a conta de pagamento de: </span>${semConta.map(f=>`<button class="link-btn" data-irconta="${f.id}">${esc(f.nome)}</button>`).join(', ')}`:'<br><span class="hint">pagamentos em outra data sem conta informada</span>'}</td><td>${cel('','q1','')}</td><td>${cel('','q2','')}</td></tr>`);
@@ -840,10 +846,10 @@ function renderSalarios(){
     </div>
     <div class="scroller"><table class="ben folha"><thead><tr><th>Funcionário</th><th style="text-align:left">Conta</th><th>Salário (acordo)</th><th>1ª quinzena (líquido)</th><th>2ª quinzena (líquido)</th><th style="text-align:left">Pago em outra data</th><th>Total pago</th></tr></thead><tbody>`;
   if(!fs.length)h+='<tr><td colspan="7" class="hint" style="text-align:left">Nenhum mensalista neste mês.</td></tr>';
-    for(const f of fs){const fo=S.folha[f.id]||{},A=acordo(f),tot=(+fo.q1||0)+(+fo.q2||0);t1+=+fo.q1||0;t2+=+fo.q2||0;
-    const inp=q=>dp?`<input type="text" inputmode="decimal" class="folha-in" data-folha="${f.id}:${q}" value="${fo[q]?nfmt2(fo[q]):''}" placeholder="0,00" aria-label="${q==='q1'?'1ª':'2ª'} quinzena de ${esc(f.nome)}">`:(fo[q]?brl(fo[q]):'—');
+    for(const f of fs){const fo=folhaDe(f)||{},A=acordo(f),tot=(+fo.q1||0)+(+fo.q2||0);t1+=+fo.q1||0;t2+=+fo.q2||0;
+    const inp=q=>fo.contrato?`${fo[q]?brl(fo[q]):'—'}<br><span class="hint">contrato</span>`:dp?`<input type="text" inputmode="decimal" class="folha-in" data-folha="${f.id}:${q}" value="${fo[q]?nfmt2(fo[q]):''}" placeholder="0,00" aria-label="${q==='q1'?'1ª':'2ª'} quinzena de ${esc(f.nome)}">`:(fo[q]?brl(fo[q]):'—');
     const cs=contasDe(empresaDe(f)),conta=dp?`<select data-contaf="${f.id}" aria-label="Conta de pagamento de ${esc(f.nome)}"><option value="">Escolher…</option>${cs.map(c=>`<option ${c===f.conta?'selected':''}>${esc(c)}</option>`).join('')}${f.conta&&!cs.includes(f.conta)?`<option selected>${esc(f.conta)}</option>`:''}</select>`:(f.conta?esc(f.conta):'—');
-    h+=`<tr><td><b>${esc(f.nome)}</b>${selo(f)}<br><span class="hint">${esc(f.funcao)}</span></td><td style="text-align:left">${conta}</td><td>${A.salario?brl(A.salario):'—'}</td><td>${inp('q1')}${fo.emprestimo?`<br><span class="hint">já sem o empréstimo de ${brl(fo.emprestimo)}</span>`:''}</td><td>${inp('q2')}${fo.pensao?`<br><span class="hint">inclui pensão alimentícia ${brl(fo.pensao)}</span>`:''}</td>
+    h+=`<tr><td><b>${esc(f.nome)}</b>${selo(f)}<br><span class="hint">${esc(f.funcao)}</span></td><td style="text-align:left">${conta}</td><td>${fo.contrato?`${brl(+f.contrato.valor)}<br><span class="hint">contrato · ${f.contrato.forma==='quinzena'?'metade em cada quinzena':'no fim do mês'}</span>`:A.salario?brl(A.salario):'—'}</td><td>${inp('q1')}${fo.emprestimo?`<br><span class="hint">já sem o empréstimo de ${brl(fo.emprestimo)}</span>`:''}</td><td>${inp('q2')}${fo.pensao?`<br><span class="hint">inclui pensão alimentícia ${brl(fo.pensao)}</span>`:''}</td>
       <td style="text-align:left;white-space:normal">${(fo.extras||[]).map(x=>`<div class="extra-it"><b class="num">${brl(x.valor)}</b> <span class="hint">da ${x.q==='q1'?'1ª':'2ª'} quinzena pagos em <b>${esc(x.data)}</b>${x.conta?' · '+esc(x.conta):''}${x.motivo?' · '+esc(x.motivo):''}</span>${dp?` <button class="link-btn" data-extradel="${f.id}:${x.id}" aria-label="Apagar pagamento em outra data">apagar</button>`:''}</div>`).join('')}${dp&&S.extraEdit!==f.id?`<button class="link-btn" data-extraadd="${f.id}">+ Pago em outra data</button>`:''}</td>
       <td><b>${tot?brl(tot):'—'}</b></td></tr>`;
     if(dp&&S.extraEdit===f.id)h+=`<tr><td colspan="7"><form id="extraForm" class="lemb-form" data-f="${f.id}" style="margin:0"><b style="flex-basis:100%">Parte da quinzena de ${esc(f.nome)} paga em outra data · ${MES_NOME}</b><span class="hint" style="flex-basis:100%">O valor já está na folha; aqui só fica registrado que essa parte saiu num dia diferente do pagamento normal.</span>
@@ -1059,9 +1065,9 @@ function pagQuinzenaDe(f,q){
   const it=[],z=()=>({esp:0,alim:0,livre:0,natal:0,banco:0,cesta:0}),add=(col,nome,pago,data,v)=>{const o={...z(),...v,col,nome,pago,data};if(Object.keys(z()).some(k=>o[k]>.004))it.push(o)};
   const qk=q===1?'q1':'q2';
   // salário da folha (mensalista): pela conta escolhida; pagos em outra data, cada um pela sua conta
-  const fo=S.folha?.[f.id];if(fo&&(+fo[qk]||0)>0){const ex=(fo.extras||[]).filter(x=>x.q===qk),dc=k=>/esp[eé]cie/i.test(k||'')?'esp':'banco';
+  const fo=folhaDe(f);if(fo&&(+fo[qk]||0)>0){const ex=(fo.extras||[]).filter(x=>x.q===qk),dc=k=>/esp[eé]cie/i.test(k||'')?'esp':'banco';
     const normal=r2((+fo[qk]||0)-ex.reduce((s,x)=>s+(+x.valor||0),0));
-    if(normal>0)add('sal',`Salário (folha) · ${f.conta||'sem conta'}`,true,pagData(empresaDe(f),f.conta||'',qk)||'',{[dc(f.conta)]:normal});
+    if(normal>0)add('sal',`${fo.contrato?'Contrato':'Salário (folha)'} · ${f.conta||'sem conta'}`,true,pagData(empresaDe(f),f.conta||'',qk)||'',{[dc(f.conta)]:normal});
     for(const x of ex)add('sal',`Salário pago em outra data · ${x.conta||f.conta||'sem conta'}`,true,x.data,{[dc(x.conta||f.conta)]:+x.valor||0})}
   // avulso: diárias ou salário do avulso por prazo da quinzena (espécie e cartões Alelo)
   if(temAvulso(f)){const x=S.qf[q]?.[f.id];
@@ -1513,7 +1519,7 @@ function ultimoExame(f){
   return ult?{d:ult,orig}:null;
 }
 function exameStatus(f){
-  if(f.vinc!=='mensalista'||f.saida||!ativoNoMes(f))return null;
+  if(f.vinc!=='mensalista'||f.saida||!ativoNoMes(f)||ehContrato(f))return null;
   const h=new Date();h.setHours(0,0,0,0);const ue=ultimoExame(f);
   if(ue){const venc=somaMeses(ue.d,12);return {venc,base:`último ${ue.orig} em ${fmtData(ue.d)}`,dias:diasEntre(h,venc)}}
   const reg=dataRegistro(f);if(!reg)return null;
@@ -1918,6 +1924,11 @@ function renderCad(){
   return `<div class="${lim?'teste-alerta':'teste-info'}"><b>${lim?(n>LIMITE_TESTE?'⚠ Limite do período de teste ultrapassado':'⚠ Limite do período de teste atingido'):'Período de teste'}: ${nfmt(n)} de ${LIMITE_TESTE} dias trabalhados.</b>
     <span>${lim?`${esc(f.nome)} deve ser registrado antes de continuar trabalhando.`:`Faltam ${nfmt(LIMITE_TESTE-n)} dia(s). Depois disso, registre o funcionário como mensalista.`}</span>
     ${lim&&S.perfil==='dp'?`<button class="btn primary" data-govinc="${f.id}">Registrar como mensalista</button>`:''}</div>`})()}
+       ${f.vinc==='mensalista'&&!f.saida&&(dp||ehContrato(f))?`<div class="teste-info" id="contratoFicha" style="${ehContrato(f)?'':'background:var(--surface-2);border-color:var(--line)'}">${ehContrato(f)?`<b>Contratado (sem carteira): ${brl(+f.contrato.valor)} por mês, ${f.contrato.forma==='quinzena'?'metade em cada quinzena':'pago no fim do mês'}</b><span>Pago pela conta ${f.conta?esc(f.conta):'(escolha a conta na aba Salários)'}. Não está na folha da contabilidade; o valor do contrato não entra no custo por obra (nota fiscal no Sienge). Benefícios: os do acordo.</span>`:`<span>Se ele não tem carteira assinada e recebe por contrato (nota fiscal), marque aqui.</span>`}
+         ${dp&&S.contratoEdit!==f.id?`<span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" data-contratoedit="${f.id}">${ehContrato(f)?'Mudar contrato':'Contratado (sem carteira)'}</button>${ehContrato(f)?`<button class="btn" data-contratotirar="${f.id}">Não é mais contratado</button>`:''}</span>`:''}
+         ${dp&&S.contratoEdit===f.id?`<form id="contratoForm" class="cad-form" style="margin:6px 0 0"><div class="form-grid"><div class="field"><label for="ctVal">Valor mensal do contrato (R$)</label><input type="text" id="ctVal" name="valor" inputmode="decimal" value="${f.contrato?.valor?nfmt2(+f.contrato.valor):''}" placeholder="0,00"></div>
+           <div class="field"><label for="ctForma">Pagamento</label><select id="ctForma" name="forma"><option value="mes" ${f.contrato?.forma!=='quinzena'?'selected':''}>Mês inteiro, no fim do mês (2ª quinzena)</option><option value="quinzena" ${f.contrato?.forma==='quinzena'?'selected':''}>Metade em cada quinzena</option></select></div></div>
+           <div id="formErr" class="err"></div><div class="actions"><button class="btn primary" type="submit">Salvar</button><button class="btn" type="button" data-contratoedit="">Cancelar</button></div></form>`:''}</div>`:''}
        ${(()=>{const s=exameStatus(f);if(!s)return '';const al=s.dias<=EXAME_AVISO;
          return `<div class="${al?(s.dias<0?'teste-alerta':'teste-info'):'teste-info'}" id="exameFicha" style="${al?'':'background:var(--surface-2);border-color:var(--line)'}"><b>Exame periódico: ${s.dias<0?`venceu em ${fmtData(s.venc)} (há ${-s.dias} dia(s))`:`próximo em ${fmtData(s.venc)}${al?` (faltam ${s.dias} dia(s))`:''}`}</b><span>Base: ${esc(s.base)}. De ano em ano; lance <b>EP</b> (ou <b>EF</b>, se for de mudança de função) no ponto no dia do exame.</span>
            ${dp?(S.exameEdit===f.id?`<form id="exameForm" class="cad-form" style="margin:6px 0 0"><div class="field"><label for="exUlt">Último exame (periódico ou de mudança de função) em</label><input type="text" id="exUlt" name="ult" data-date="1" inputmode="numeric" value="${esc(f.ultExame||'')}" placeholder="DD/MM/AAAA (vazio = não informado)"></div><div id="formErr" class="err"></div><div class="actions"><button class="btn primary" type="submit">Salvar</button><button class="btn" type="button" data-exameedit="">Cancelar</button></div></form>`
@@ -2309,6 +2320,13 @@ $('#view').addEventListener('submit',e=>{
     x.de=de;if(x.vinc==='mensalista'&&f.admissao===`${dd(antes)}/${ANO}`)f.admissao=`${dd(de)}/${ANO}`;
     registrar(`Vínculo · ${f.nome}`,`${x.vinc==='mensalista'?'Mensalista':'Avulso'} desde ${dd(antes)}/${ANO}`,`${x.vinc==='mensalista'?'Mensalista':'Avulso'} desde ${dd(de)}/${ANO}`,motivo);
     S.vhEdit=null;render();return toast(`Data corrigida: ${x.vinc==='mensalista'?'mensalista':'avulso'} desde ${dd(de)}/${ANO}. Os valores das quinzenas foram recalculados.`);
+  }
+  if(fm.id==='contratoForm'){
+    const f=byId(S.cadSel);if(!f)return;const v=parseBRL(fm.valor.value),forma=fm.forma.value==='quinzena'?'quinzena':'mes';
+    if(!(v>0))return err('Informe o valor mensal do contrato (ex.: 3.500,00).');
+    const antes=ehContrato(f)?`Contrato ${brl(+f.contrato.valor)} (${f.contrato.forma==='quinzena'?'quinzenal':'mensal'})`:'Mensalista (folha)';
+    f.contrato={valor:r2(v),forma};registrar(`Contrato · ${f.nome}`,antes,`Contrato ${brl(v)} (${forma==='quinzena'?'metade em cada quinzena':'no fim do mês'})`,'Contratado (sem carteira)');
+    S.contratoEdit=null;render();return toast(`${f.nome}: contratado, ${brl(v)} por mês.${f.conta?'':' Escolha a conta de pagamento na aba Salários.'}`);
   }
   if(fm.id==='exameForm'){
     const f=byId(S.cadSel);if(!f)return;const v=fm.ult.value.trim();
@@ -3169,6 +3187,11 @@ $('#view').addEventListener('click',e=>{
   if(vhe){S.vhEdit=vhe.dataset.vhedit||null;render();if(S.vhEdit)$('#vhForm')?.scrollIntoView({block:'center'});return}
   const spe=e.target.closest('[data-salpedit]');
   if(spe){S.salpEdit=spe.dataset.salpedit||null;render();if(S.salpEdit)$('#salpForm')?.scrollIntoView({block:'center'});return}
+  const cte=e.target.closest('[data-contratoedit]');
+  if(cte){S.contratoEdit=cte.dataset.contratoedit||null;render();if(S.contratoEdit)$('#contratoForm')?.scrollIntoView({block:'center'});return}
+  const ctt=e.target.closest('[data-contratotirar]');
+  if(ctt){const f=byId(ctt.dataset.contratotirar);if(!f?.contrato)return;if(!confirm(`${f.nome} deixa de ser contratado e volta a ser mensalista da folha?`))return;
+    registrar(`Contrato · ${f.nome}`,`Contrato ${brl(+f.contrato.valor)}`,'Mensalista (folha)','Não é mais contratado');delete f.contrato;render();return toast(`${f.nome} voltou a mensalista da folha.`)}
   const xe=e.target.closest('[data-exameedit]');
   if(xe){S.exameEdit=xe.dataset.exameedit||null;render();if(S.exameEdit)$('#exameForm')?.scrollIntoView({block:'center'});return}
   const ae=e.target.closest('[data-adavedit]');
