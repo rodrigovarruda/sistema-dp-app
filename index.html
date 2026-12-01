@@ -1767,15 +1767,24 @@ function relatorioFaltas(de,ate,escolha,tipoRel){
     .sort((a,b)=>{for(const c of cods)if(b.n[c]!==a.n[c])return b.n[c]-a.n[c];return a.f.nome.localeCompare(b.f.nome)});
   const E=EMPRESAS[tipo==='emp'?val:tipo==='obra'?OBRAS[val]?.empresa:'CONARTE']||{};
   // dias seguidos com o mesmo código viram faixa (ex.: 03/11 a 07/11 (PE))
-  const dias=x=>{const out=[];for(const i of x.its){const u=out[out.length-1];if(u&&u.c===i.c&&!i.obs&&!u.obs&&u.fimN+1===+i.data.slice(0,2)&&u.mes===i.data.slice(3)){u.fim=i.data;u.fimN++}else out.push({...i,fim:null,fimN:+i.data.slice(0,2),mes:i.data.slice(3)})}
-    return out.map(i=>`${i.data}${i.fim?' a '+i.fim:''}${cods.length>1&&i.c!=='F'?` (${i.c==='M'?'½ dia':i.c})`:''}${i.obs&&i.obs!==CODES[i.c]?.l?` <span class="sub">${esc(i.obs)}</span>`:''}`).join(', ')};
-  const corpo=linhas.map(x=>`<tr><td><b>${esc(x.f.nome)}</b><br><span class="sub">${esc(x.f.funcao)} · ${empresaDe(x.f)} · ${esc(OBRAS[lotacao(x.f,NDIAS)]?.nome||'—')}</span></td>${cods.map(c=>`<td>${x.n[c]}</td>`).join('')}<td style="text-align:left;white-space:normal">${dias(x)}</td></tr>`).join('');
+  // datas separadas por tipo (Faltas: … / Meio dia: … / Suspensões: …); dias seguidos do mesmo tipo viram faixa
+  const NOME_TIPO={F:'Faltas',M:'Meio dia',SU:'Suspensões',AT:'Atestados',PE:'Perícias',FE:'Férias'};
+  const faixas=its=>{const out=[];for(const i of its){const u=out[out.length-1];if(u&&!i.obs&&!u.obs&&u.fimN+1===+i.data.slice(0,2)&&u.mes===i.data.slice(3)){u.fim=i.data;u.fimN++}else out.push({...i,fim:null,fimN:+i.data.slice(0,2),mes:i.data.slice(3)})}
+    return out.map(i=>`${i.data}${i.fim?' a '+i.fim:''}${i.obs&&i.obs!==CODES[i.c]?.l?` (${esc(i.obs)})`:''}`).join(', ')};
+  const diasPor=x=>cods.map(c=>{const its=x.its.filter(i=>i.c===c);return its.length?[c,faixas(its)]:null}).filter(Boolean);
+  const dias=x=>diasPor(x).map(([c,t])=>cods.length>1?`<b>${NOME_TIPO[c]||c}:</b> ${t}`:t).join('<br>');
+  // total lógico de faltas para a contabilidade: faltas inteiras + metade dos meios dias (suspensões ficam à parte)
+  const comTot=cods.includes('F')||cods.includes('M'),totF=x=>(x.n.F||0)+(x.n.M||0)/2,nd=v=>Number.isInteger(v)?String(v):nfmt2(v).replace(/0$/,'');
+  const corpo=linhas.map(x=>`<tr><td><b>${esc(x.f.nome)}</b><br><span class="sub">${esc(x.f.funcao)} · ${empresaDe(x.f)} · ${esc(OBRAS[lotacao(x.f,NDIAS)]?.nome||'—')}</span></td>${cods.map(c=>`<td>${x.n[c]}</td>`).join('')}${comTot?`<td><b>${nd(totF(x))}</b></td>`:''}<td style="text-align:left;white-space:normal">${dias(x)}</td></tr>`).join('');
+  const plan=[['Funcionário','CPF','Função','Empresa','Obra',...cods.map(c=>REL_COL[c]),...(comTot?['Total de faltas (dias)']:[]),...cods.map(c=>'Datas · '+(NOME_TIPO[c]||c))],
+    ...linhas.map(x=>{const dp=Object.fromEntries(diasPor(x));return [x.f.nome,x.f.cpf||'',x.f.funcao,empresaDe(x.f),OBRAS[lotacao(x.f,NDIAS)]?.nome||'',...cods.map(c=>String(x.n[c])),...(comTot?[nd(totF(x))]:[]),...cods.map(c=>(dp[c]||'').replace(/<[^>]+>/g,''))]})];
   const periodo=`${fmtData(de)} a ${fmtData(ate)}`;
   const nomeR=cods.length===1?REL_COL[cods[0]].replace(/ \(.*/,'').toLowerCase():{afast:'faltas e afastamentos',todos:'faltas, afastamentos e férias'}[tipoRel]||nomeT.toLowerCase();
-  janelaRelatorio({titulo:`Relatório de ${nomeR} · ${titulo}`,meta:`Período ${periodo} · ${linhas.length} funcionário(s)`,logo:E.logo,
-    tabela:`<table><thead><tr><th>Funcionário</th>${cods.map(c=>`<th>${REL_COL[c]}</th>`).join('')}<th style="text-align:left">Dias</th></tr></thead><tbody>${corpo||`<tr><td colspan="${cods.length+2}">Nada no período.</td></tr>`}</tbody>
-      <tfoot><tr><td>Total</td>${cods.map(c=>`<td>${linhas.reduce((s,x)=>s+x.n[c],0)}</td>`).join('')}<td></td></tr></tfoot></table>`,
-    nota:`Contados os dias marcados no ponto: ${cods.map(c=>`${c} = ${CODES[c].l.toLowerCase()}`).join('; ')}.${cods.includes('F')?' Faltas justificadas lançadas como X não entram.':''}${semDados.size?` <b>Atenção: sem ponto lançado no sistema em ${[...semDados].join(', ')}; esses dias não foram considerados.</b>`:''}`});
+  janelaRelatorio({planilha:{arquivo:`relatorio ${nomeR} ${fmtData(de).replace(/\//g,'-')} a ${fmtData(ate).replace(/\//g,'-')} ${titulo}`.replace(/[^\wÀ-ÿ\- ]+/g,'').replace(/\s+/g,' ').trim(),linhas:plan},
+    titulo:`Relatório de ${nomeR} · ${titulo}`,meta:`Período ${periodo} · ${linhas.length} funcionário(s)`,logo:E.logo,
+    tabela:`<table><thead><tr><th>Funcionário</th>${cods.map(c=>`<th>${REL_COL[c]}</th>`).join('')}${comTot?'<th>Total de faltas (dias)</th>':''}<th style="text-align:left">Dias</th></tr></thead><tbody>${corpo||`<tr><td colspan="${cods.length+2+(comTot?1:0)}">Nada no período.</td></tr>`}</tbody>
+      <tfoot><tr><td>Total</td>${cods.map(c=>`<td>${linhas.reduce((s,x)=>s+x.n[c],0)}</td>`).join('')}${comTot?`<td>${nd(linhas.reduce((s,x)=>s+totF(x),0))}</td>`:''}<td></td></tr></tfoot></table>`,
+    nota:`Contados os dias marcados no ponto: ${cods.map(c=>`${c} = ${CODES[c].l.toLowerCase()}`).join('; ')}.${comTot?' Total de faltas (dias) = faltas inteiras + metade dos meios dias (cada meio dia vale ½ falta)'+(cods.includes('SU')?'; suspensões ficam à parte':'')+'.':''}${cods.includes('F')?' Faltas justificadas lançadas como X não entram.':''}${semDados.size?` <b>Atenção: sem ponto lançado no sistema em ${[...semDados].join(', ')}; esses dias não foram considerados.</b>`:''}`});
 }
 // Abre um relatório pronto para imprimir numa aba própria (cabeçalho com logo, tabela e nota)
 // planilha = {arquivo, linhas:[[...]]}: botão "Baixar Excel" (CSV com ; e acentos, abre direto no Excel)
