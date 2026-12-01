@@ -714,7 +714,8 @@ function divergAV(emp=S.empresa){
 function calc(f){
   const p=S.ponto[f.id],A=acordo(f);
   // dias trabalhados como avulso são pagos por diária e não entram nos benefícios
-  const eleg=k=>{let n=0;for(const d in p)if(!pagaDiaria(f,+d)&&ELEG[k].includes(p[d].c))n+=CODES[p[d].c].peso;return n};
+  // soUteis: só dias úteis (seg. a sex., fora feriados); sábado/domingo/feriado trabalhado não compensa falta
+  const eleg=(k,soUteis)=>{let n=0;for(const d in p)if((!soUteis||obrig(+d))&&!pagaDiaria(f,+d)&&ELEG[k].includes(p[d].c))n+=CODES[p[d].c].peso;return n};
   // faltas do mês corrente sobre dias obrigatórios (desconta na alimentação/passagens adiantadas)
   // meio dia (M): desconta meio dia da ajuda de custo e da alimentação, mas NÃO do café nem das passagens
   // (ele vai e volta da obra do mesmo jeito)
@@ -724,8 +725,9 @@ function calc(f){
   const diasSet=Math.max(0,DU_SET-faltas),faltasTC=faltas-meios,diasSetTC=Math.max(0,DU_SET-faltasTC);
   const r={eleg:{},itens:{},faltas,vazios,diasSet};
   // bonificação: mês trabalhado; ajuda de custo e café: mês seguinte (adiantados), descontando as faltas do mês
-  r.eleg.bonif=eleg('bonif');
-  if(A.ben.bonif!=null){const bruto=A.ben.bonif/DU_AGO*r.eleg.bonif;r.itens.bonif={bruto,valor:arredBen(A,'bonif',bruto),ref:MES_CURTO,f:`${brl(A.ben.bonif)} ÷ ${DU_AGO} dias úteis de ${MES_CURTO} × ${nfmt(r.eleg.bonif)} dias trabalhados`}}
+  // bonificação pelos dias úteis trabalhados: cada falta em dia útil desconta (pedido do DP)
+  r.eleg.bonif=eleg('bonif',true);
+  if(A.ben.bonif!=null){const bruto=A.ben.bonif/DU_AGO*r.eleg.bonif;r.itens.bonif={bruto,valor:arredBen(A,'bonif',bruto),ref:MES_CURTO,f:`${brl(A.ben.bonif)} ÷ ${DU_AGO} dias úteis de ${MES_CURTO} × ${nfmt(r.eleg.bonif)} dias úteis trabalhados`}}
   if(A.ben.ajuda!=null&&A.ajudaFixa){const bruto=A.ben.ajuda;r.itens.ajuda={bruto,valor:arredBen(A,'ajuda',bruto),ref:PROX_NOME,f:`${brl(A.ben.ajuda)} · valor fixo do acordo (faltas de ${MES_CURTO} não descontam)`}}
   for(const k of ['ajuda','cafe'])if(A.ben[k]!=null&&!(k==='ajuda'&&A.ajudaFixa)){const fk=k==='cafe'?faltasTC:faltas,ds=k==='cafe'?diasSetTC:diasSet,bruto=A.ben[k]/DU_SET*ds;r.itens[k]={bruto,valor:arredBen(A,k,bruto),ref:PROX_NOME,f:`${brl(A.ben[k])} ÷ ${DU_SET} dias úteis de ${PROX_NOME} × (${DU_SET} − ${nfmt(fk)} faltas de ${MES_CURTO}) dias${k==='cafe'&&meios?' (meio dia não desconta)':''}`}}
   if(A.ben.alim!=null){const bruto=A.ben.alim/DU_SET*diasSet;r.itens.alim={bruto,valor:arredBen(A,'alim',bruto),ref:PROX_NOME,f:`${brl(A.ben.alim)} ÷ ${DU_SET} dias úteis de ${PROX_NOME} × (${DU_SET} − ${nfmt(faltas)} faltas de ${MES_CURTO}) dias`}}
