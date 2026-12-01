@@ -113,7 +113,8 @@ th.we,td.we{background:var(--weekend)}
 .c-P{background:var(--ok-bg);color:var(--ok)} .c-M{background:var(--half-bg);color:var(--half)}
 .c-F{background:var(--bad-bg);color:var(--bad)} .c-FJ,.c-AT{background:var(--warn-bg);color:var(--warn)}
 .c-SU{background:var(--su-bg);color:var(--su)} .c-PE{background:var(--pe-bg);color:var(--pe)} .c-FE{background:var(--fe-bg);color:var(--fe)}
-.c-EA{background:var(--ea-bg);color:var(--ea)} .c-EP,.c-EF{background:var(--ep-bg);color:var(--ep)} .c-EF{outline:1px dashed var(--ep);outline-offset:-3px}
+.c-EA{background:var(--ea-bg);color:var(--ea)} .c-ER{background:var(--rest-bg);color:var(--muted);outline:1px dashed var(--muted);outline-offset:-3px}
+.c-EP,.c-EF{background:var(--ep-bg);color:var(--ep)} .c-EF{outline:1px dashed var(--ep);outline-offset:-3px}
 .c-FO,.c-D,.c-X{background:var(--rest-bg);color:var(--rest)} .c-AV{background:var(--av-bg);color:var(--av)} .c-FT{background:var(--ft-bg);color:var(--ft)}
 td.tot{padding:0 8px;font-family:var(--f-data);font-weight:600;white-space:nowrap}
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;padding:10px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
@@ -441,6 +442,9 @@ const CODES={
   EP:{s:'EP',l:'Exame periódico',peso:1,trab:true},
   // exame de mudança de função: como o periódico (dia trabalhado) e também renova o exame periódico
   EF:{s:'EF',l:'Exame de mudança de função',peso:1,trab:true},
+  // esperando o registro (exames, documentos, carteira): dia neutro, como se ainda não fosse funcionário.
+  // Não é falta, não desconta benefícios, não paga diária e não entra nos relatórios de faltas
+  ER:{s:'ER',l:'Esperando registro (exames/documentos)',peso:0,neutro:true},
   X:{s:'X',l:'Sábado, domingo, feriado ou falta justificada',peso:0}
 };
 // Elegibilidade aprovada pelo DP: só dias trabalhados contam (meio dia = 0,5)
@@ -715,7 +719,7 @@ function calc(f){
   // meio dia (M): desconta meio dia da ajuda de custo e da alimentação, mas NÃO do café nem das passagens
   // (ele vai e volta da obra do mesmo jeito)
   let faltas=0,vazios=0,meios=0;
-  for(let d=1;d<=NDIAS;d++)if(exigeDia(f,d)){const r=p[d];if(!r){faltas++;vazios++;continue}
+  for(let d=1;d<=NDIAS;d++)if(exigeDia(f,d)){const r=p[d];if(!r){faltas++;vazios++;continue}if(CODES[r.c]?.neutro)continue;
     faltas+=ELEG.alim.includes(r.c)?(1-CODES[r.c].peso):1;if(r.c==='M')meios+=1-CODES.M.peso}
   const diasSet=Math.max(0,DU_SET-faltas),faltasTC=faltas-meios,diasSetTC=Math.max(0,DU_SET-faltasTC);
   const r={eleg:{},itens:{},faltas,vazios,diasSet};
@@ -1601,7 +1605,7 @@ function renderPlanilha(){
   if(!S.planNomes){const usadas=new Map();
     for(const f of fs)for(const d in S.ponto[f.id]){const r=S.ponto[f.id][d];if(!CODES[r.c]?.trab)continue;const k=resolve(r.o),nome=OBRAS[k]?.nome||r.o;usadas.set(nome,{s:sigla(nome),cls:empCls(k)})}
     if(usadas.size)siglas=`<div class="legend"><b>Siglas:</b>${[...usadas].sort((a,b)=>a[1].s.localeCompare(b[1].s)).map(([n,x])=>`<span><i class="c-P ${x.cls}">${esc(x.s)}</i>${esc(n)}</span>`).join('')}</div>`}
-  h+=`</tbody></table></div>${siglas}<div class="legend"><span><i class="c-P emp-CONARTE">Obra da CONARTE</i></span><span><i class="c-P emp-ENGEVAC">Obra da ENGEVAC</i></span><span><i class="c-P emp-CIENG">Obra da CIENG</i></span><span><i class="c-P">Obra não vinculada</i></span><span><i class="c-M">½ Obra</i>Meio dia</span><span><i class="c-F">F</i>Falta não justificada</span><span><i class="c-AT">AT</i>Atestado médico</span><span><i class="c-SU">SU</i>Suspensão</span><span><i class="c-PE">PE</i>Perícia (INSS)</span><span><i class="c-FE">FE</i>Férias</span><span><i class="c-EA">EA</i>Exame admissional (ASO)</span><span><i class="c-EP">EP</i>Exame periódico (conta como trabalhado)</span><span><i class="c-EF">EF</i>Exame de mudança de função (conta como trabalhado)</span><span><i class="c-X">X</i>Sábado, domingo, feriado ou falta justificada (motivo na observação)</span>
+  h+=`</tbody></table></div>${siglas}<div class="legend"><span><i class="c-P emp-CONARTE">Obra da CONARTE</i></span><span><i class="c-P emp-ENGEVAC">Obra da ENGEVAC</i></span><span><i class="c-P emp-CIENG">Obra da CIENG</i></span><span><i class="c-P">Obra não vinculada</i></span><span><i class="c-M">½ Obra</i>Meio dia</span><span><i class="c-F">F</i>Falta não justificada</span><span><i class="c-AT">AT</i>Atestado médico</span><span><i class="c-SU">SU</i>Suspensão</span><span><i class="c-PE">PE</i>Perícia (INSS)</span><span><i class="c-FE">FE</i>Férias</span><span><i class="c-EA">EA</i>Exame admissional (ASO)</span><span><i class="c-EP">EP</i>Exame periódico (conta como trabalhado)</span><span><i class="c-ER">ER</i>Esperando registro (não conta nada)</span><span><i class="c-EF">EF</i>Exame de mudança de função (conta como trabalhado)</span><span><i class="c-X">X</i>Sábado, domingo, feriado ou falta justificada (motivo na observação)</span>
     <span><i class="cell pend" style="width:auto;height:auto;display:inline-block;padding:1px 6px">·</i>Dia obrigatório sem lançamento</span>
     <span><i style="background:var(--accent);width:8px;height:8px;border-radius:50%;padding:0"></i>Nome de obra a vincular</span></div></section>`;
   // a planilha tem rolagem própria: mantém a posição ao lançar um dia
@@ -1961,7 +1965,7 @@ function renderCad(){
       if(dp&&S.vincEdit){
         const novo=f.vinc==='avulso'?'mensalista':'avulso';
         h+=`<form id="vincForm" class="cad-form"><h3 class="sub" style="margin-top:0">${novo==='mensalista'?'Registrar como mensalista':'Passar para avulso'}</h3>
-          <div class="form-grid"><div class="field"><label for="vDe">A partir do dia</label><select id="vDe" name="de">${Array.from({length:NDIAS-1},(_,i)=>i+2).filter(d=>d>(f.vh[f.vh.length-1].de)).map(d=>`<option value="${d}" ${d===10?'selected':''}>${dd(d)}/${ANO} (${WD_LONG[dow(d)]})</option>`).join('')}</select></div>
+          <div class="form-grid"><div class="field"><label for="vDe">A partir do dia</label><select id="vDe" name="de"><option value="">Escolha o dia…</option>${Array.from({length:NDIAS-1},(_,i)=>i+2).filter(d=>d>(f.vh[f.vh.length-1].de)).map(d=>`<option value="${d}" >${dd(d)}/${ANO} (${WD_LONG[dow(d)]})</option>`).join('')}</select></div>
           <div class="field"><label for="vMot">Motivo (obrigatório)</label><input type="text" id="vMot" name="motivo" placeholder="${novo==='mensalista'?'Ex.: aprovado no período de experiência':'Ex.: fim do contrato'}"></div></div>
           ${novo==='mensalista'?`<p class="hint" style="margin:0">Até o dia anterior ele continua avulso, pago por diária. A partir dessa data valem o acordo abaixo e as regras de mensalista.</p><h3 class="sub">Acordo do registro</h3>${acordoInputs(null)}`:'<p class="hint" style="margin:0">A partir dessa data ele recebe pela diária da função, que já inclui passagem e alimentação.</p>'}
           <div id="formErr" class="err"></div>
@@ -2522,6 +2526,7 @@ $('#view').addEventListener('submit',e=>{
   }
   if(fm.id==='vincForm'){
     const f=byId(S.cadSel),de=+fm.de.value,motivo=fm.motivo.value.trim(),novo=f.vinc==='avulso'?'mensalista':'avulso';
+    if(!de)return err(novo==='mensalista'?'Escolha o dia do registro (o dia da carteira assinada). Os dias antes dele continuam como avulso.':'Escolha a partir de qual dia ele passa a avulso.');
     if(motivo.length<4)return err('Escreva o motivo da mudança.');
     let ac=null;if(novo==='mensalista'){ac=lerAcordo(fm);if(ac.erro)return err(ac.erro)}
     f.vh.push({de,vinc:novo});f.vinc=novo;if(novo==='mensalista')f.admissao=dd(de)+'/'+ANO;
@@ -2734,13 +2739,13 @@ function modalRecibos(titulo,sub,out,refresh){
 }
 function recibosFicha(f){
   const dp=S.perfil==='dp',st=stDe(f),pode=dp&&st!=='fechado'&&st!=='aguardando',p=S.ponto[f.id],c=calc(f);
-  let tAv=0,tMen=0,nF=0,nAT=0,nX=0,nSU=0,nPE=0,nFE=0,nEA=0,nEP=0;
-  for(const d in p){const x=p[d];if(CODES[x.c].trab){if(pagaDiaria(f,+d))tAv+=CODES[x.c].peso;else tMen+=CODES[x.c].peso}else if(x.c==='F')nF++;else if(x.c==='AT')nAT++;else if(x.c==='SU')nSU++;else if(x.c==='PE')nPE++;else if(x.c==='EA')nEA++;else if(x.c==='FE')nFE++;else nX++}
+  let tAv=0,tMen=0,nF=0,nAT=0,nX=0,nSU=0,nPE=0,nFE=0,nEA=0,nEP=0,nER=0;
+  for(const d in p){const x=p[d];if(CODES[x.c].trab){if(pagaDiaria(f,+d))tAv+=CODES[x.c].peso;else tMen+=CODES[x.c].peso}else if(x.c==='F')nF++;else if(x.c==='AT')nAT++;else if(x.c==='SU')nSU++;else if(x.c==='PE')nPE++;else if(x.c==='EA')nEA++;else if(x.c==='ER')nER++;else if(x.c==='FE')nFE++;else nX++}
   const pend=atrasados(pendF(f)).length,nv=nvF(f);
   const card=(t,v,cls='')=>`<div class="ac-card ${cls}"><span class="hint">${t}</span><b class="num">${v}</b></div>`;
   let h=`<div class="ficha-top" style="margin-top:14px"><h3 class="sub" style="margin:0">Ponto de ${MES_NOME}</h3><button class="btn" data-govcal="${f.id}">Abrir calendário</button></div><div class="ac-cards">
     ${temAvulso(f)&&!porPrazo(f)?card('Dias como avulso',nfmt(tAv)):''}${porPrazo(f)?card('Dias trabalhados',nfmt(tMen)):f.vh.some(x=>x.vinc==='mensalista')?card('Dias como mensalista',nfmt(tMen)):''}
-    ${card('Faltas (F)',nF,nF?'':'off')}${card('Atestados (AT)',nAT,nAT?'':'off')}${nSU?card('Suspensões (SU)',nSU):''}${nPE?card('Perícias (PE)',nPE):''}${nFE?card('Férias (FE)',nFE):''}${nEA?card('Exame admissional (EA)',nEA):''}${(()=>{const n=Object.values(p).filter(x=>x.c==='EP').length,m=Object.values(p).filter(x=>x.c==='EF').length;return (n?card('Exame periódico (EP)',n):'')+(m?card('Exame mudança de função (EF)',m):'')})()}${card('Dias X',nX,'off')}${card('Dias sem lançamento',pend,pend?'':'off')}</div>`;
+    ${card('Faltas (F)',nF,nF?'':'off')}${card('Atestados (AT)',nAT,nAT?'':'off')}${nSU?card('Suspensões (SU)',nSU):''}${nPE?card('Perícias (PE)',nPE):''}${nFE?card('Férias (FE)',nFE):''}${nEA?card('Exame admissional (EA)',nEA):''}${nER?card('Esperando registro (ER)',nER):''}${(()=>{const n=Object.values(p).filter(x=>x.c==='EP').length,m=Object.values(p).filter(x=>x.c==='EF').length;return (n?card('Exame periódico (EP)',n):'')+(m?card('Exame mudança de função (EF)',m):'')})()}${card('Dias X',nX,'off')}${card('Dias sem lançamento',pend,pend?'':'off')}</div>`;
   if(dp)h+=agendaHTML(f);
   const blocos=[];let total=0,nSel=0;
   // caixinha para juntar este recibo numa impressão só (só para recibos já emitidos)
@@ -3053,7 +3058,7 @@ function drawEditor(err){
   const textos=[...new Set(Object.values(S.ponto).flatMap(p=>Object.values(p).map(x=>x.o).filter(Boolean)))];
   $('#modal').innerHTML=`<div class="overlay" id="ov"><form class="editor" id="edForm" aria-label="Lançar dia">
    <div><h2>${esc(f.nome)}</h2><span class="hint">${WD_LONG[dow(d)]}, ${dd(d)}/${ANO} · ${obrig(d)?'dia obrigatório':'fim de semana'}${ED.prev?' · lançado: '+CODES[ED.prev.c].l:' · Não informado'}</span></div>
-   <div class="codes">${['P','F','AT','SU','PE','FE','EA','EP','EF','X'].map(k=>`<button type="button" class="c-${k}" data-code="${k}" aria-pressed="${k==='P'?!!trab&&!EXAME_TRAB.includes(ED.c):ED.c===k}"><b>${k==='P'?'Obra':k}</b>${k==='P'?'Trabalhou':CODES[k].l}</button>`).join('')}
+   <div class="codes">${['P','F','AT','SU','PE','FE','EA','EP','EF','ER','X'].map(k=>`<button type="button" class="c-${k}" data-code="${k}" aria-pressed="${k==='P'?!!trab&&!EXAME_TRAB.includes(ED.c):ED.c===k}"><b>${k==='P'?'Obra':k}</b>${k==='P'?'Trabalhou':CODES[k].l}</button>`).join('')}
      <button type="button" class="none" data-code="" aria-pressed="${!ED.c}"><b>—</b>Não informado</button></div>
    ${trab?`<div class="field"><label for="edObra">Obra do dia (digitação livre)</label><input type="text" id="edObra" list="dlObras" value="${esc(ED.o)}" autocomplete="off">
      <datalist id="dlObras">${textos.map(t=>`<option value="${esc(t)}">`).join('')}</datalist>
