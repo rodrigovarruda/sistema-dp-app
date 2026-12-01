@@ -471,6 +471,9 @@ const brl=v=>(+v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const nfmt=v=>v.toLocaleString('pt-BR',{maximumFractionDigits:2});
 const pct=v=>(v*100).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%';
 const floor10=v=>Math.floor((v+1e-9)/10)*10;
+// benefício pago em cartão (Alelo Alimentação, Alelo Saldo Livre ou NatalCard, pela forma do acordo) vai com os centavos;
+// em espécie, arredonda para baixo de 10 em 10 (por causa do troco)
+const arredBen=(A,k,v)=>{const d=(A?.pg||{})[k==='transp'?'tarifa':k];return d==='alim'||d==='livre'||d==='natal'?Math.round(v*100)/100:floor10(v)};
 // passagens: em espécie arredonda para baixo no real; no NatalCard (recarga) vai o valor exato, em centavos
 const arredTransp=(v,natal)=>natal?Math.round(v*100)/100:Math.floor(v+1e-9);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -718,10 +721,10 @@ function calc(f){
   const r={eleg:{},itens:{},faltas,vazios,diasSet};
   // bonificação: mês trabalhado; ajuda de custo e café: mês seguinte (adiantados), descontando as faltas do mês
   r.eleg.bonif=eleg('bonif');
-  if(A.ben.bonif!=null){const bruto=A.ben.bonif/DU_AGO*r.eleg.bonif;r.itens.bonif={bruto,valor:floor10(bruto),ref:MES_CURTO,f:`${brl(A.ben.bonif)} ÷ ${DU_AGO} dias úteis de ${MES_CURTO} × ${nfmt(r.eleg.bonif)} dias trabalhados`}}
-  if(A.ben.ajuda!=null&&A.ajudaFixa){const bruto=A.ben.ajuda;r.itens.ajuda={bruto,valor:floor10(bruto),ref:PROX_NOME,f:`${brl(A.ben.ajuda)} · valor fixo do acordo (faltas de ${MES_CURTO} não descontam)`}}
-  for(const k of ['ajuda','cafe'])if(A.ben[k]!=null&&!(k==='ajuda'&&A.ajudaFixa)){const fk=k==='cafe'?faltasTC:faltas,ds=k==='cafe'?diasSetTC:diasSet,bruto=A.ben[k]/DU_SET*ds;r.itens[k]={bruto,valor:floor10(bruto),ref:PROX_NOME,f:`${brl(A.ben[k])} ÷ ${DU_SET} dias úteis de ${PROX_NOME} × (${DU_SET} − ${nfmt(fk)} faltas de ${MES_CURTO}) dias${k==='cafe'&&meios?' (meio dia não desconta)':''}`}}
-  if(A.ben.alim!=null){const bruto=A.ben.alim/DU_SET*diasSet;r.itens.alim={bruto,valor:floor10(bruto),ref:PROX_NOME,f:`${brl(A.ben.alim)} ÷ ${DU_SET} dias úteis de ${PROX_NOME} × (${DU_SET} − ${nfmt(faltas)} faltas de ${MES_CURTO}) dias`}}
+  if(A.ben.bonif!=null){const bruto=A.ben.bonif/DU_AGO*r.eleg.bonif;r.itens.bonif={bruto,valor:arredBen(A,'bonif',bruto),ref:MES_CURTO,f:`${brl(A.ben.bonif)} ÷ ${DU_AGO} dias úteis de ${MES_CURTO} × ${nfmt(r.eleg.bonif)} dias trabalhados`}}
+  if(A.ben.ajuda!=null&&A.ajudaFixa){const bruto=A.ben.ajuda;r.itens.ajuda={bruto,valor:arredBen(A,'ajuda',bruto),ref:PROX_NOME,f:`${brl(A.ben.ajuda)} · valor fixo do acordo (faltas de ${MES_CURTO} não descontam)`}}
+  for(const k of ['ajuda','cafe'])if(A.ben[k]!=null&&!(k==='ajuda'&&A.ajudaFixa)){const fk=k==='cafe'?faltasTC:faltas,ds=k==='cafe'?diasSetTC:diasSet,bruto=A.ben[k]/DU_SET*ds;r.itens[k]={bruto,valor:arredBen(A,k,bruto),ref:PROX_NOME,f:`${brl(A.ben[k])} ÷ ${DU_SET} dias úteis de ${PROX_NOME} × (${DU_SET} − ${nfmt(fk)} faltas de ${MES_CURTO}) dias${k==='cafe'&&meios?' (meio dia não desconta)':''}`}}
+  if(A.ben.alim!=null){const bruto=A.ben.alim/DU_SET*diasSet;r.itens.alim={bruto,valor:arredBen(A,'alim',bruto),ref:PROX_NOME,f:`${brl(A.ben.alim)} ÷ ${DU_SET} dias úteis de ${PROX_NOME} × (${DU_SET} − ${nfmt(faltas)} faltas de ${MES_CURTO}) dias`}}
   if(A.tarifa!=null){const bruto=2*A.tarifa*diasSetTC,natal=A.pg?.tarifa==='natal';r.itens.transp={bruto,valor:arredTransp(bruto,natal),natal,ref:PROX_NOME,f:`2 × tarifa ${brl(A.tarifa)} × ${nfmt(diasSetTC)} dias${meios?' (meio dia não desconta)':''}`}}
   r.acordo=A;
   const avDias=Object.entries(p).reduce((a,[d,x])=>a+(CODES[x.c].trab&&pagaDiaria(f,+d)?CODES[x.c].peso:0),0);
@@ -2878,7 +2881,7 @@ function calcAdiant(f){
   const de=diaEntrada(f);if(!de)return null;
   const A=acordo(f);let dias=0;for(let d=de;d<=NDIAS;d++)if(obrig(d))dias++;
   const it=[];
-  const add=(k,nome,bruto,form)=>{if(bruto!=null)it.push({k,nome,valor:k==='transp'?Math.floor(bruto+1e-9):floor10(bruto),f:`${form} = ${brl(bruto)}`})};
+  const add=(k,nome,bruto,form)=>{if(bruto!=null)it.push({k,nome,valor:k==='transp'?arredTransp(bruto,A.pg?.tarifa==='natal'):arredBen(A,k,bruto),f:`${form} = ${brl(bruto)}`})};
   if(A.ben.ajuda!=null)add('ajuda','Ajuda de custo',A.ben.ajuda/DU_AGO*dias,`${brl(A.ben.ajuda)} ÷ ${DU_AGO} dias úteis × ${dias} dias`);
   if(A.ben.cafe!=null)add('cafe','Auxílio café',A.ben.cafe/DU_AGO*dias,`${brl(A.ben.cafe)} ÷ ${DU_AGO} dias úteis × ${dias} dias`);
   if(A.ben.alim!=null)add('alim','Alimentação',A.ben.alim/DU_AGO*dias,`${brl(A.ben.alim)} ÷ ${DU_AGO} dias úteis × ${dias} dias`);
