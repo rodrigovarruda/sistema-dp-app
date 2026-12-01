@@ -471,9 +471,9 @@ const brl=v=>(+v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
 const nfmt=v=>v.toLocaleString('pt-BR',{maximumFractionDigits:2});
 const pct=v=>(v*100).toLocaleString('pt-BR',{maximumFractionDigits:1})+'%';
 const floor10=v=>Math.floor((v+1e-9)/10)*10;
-// benefício pago em cartão (Alelo Alimentação, Alelo Saldo Livre ou NatalCard, pela forma do acordo) vai com os centavos;
-// em espécie, arredonda para baixo de 10 em 10 (por causa do troco)
-const arredBen=(A,k,v)=>{const d=(A?.pg||{})[k==='transp'?'tarifa':k];return d==='alim'||d==='livre'||d==='natal'?Math.round(v*100)/100:floor10(v)};
+// arredondamento do benefício pela forma do acordo: Alelo (Alimentação ou Saldo Livre) para baixo de 1 em 1 real;
+// NatalCard com os centavos (passagens exatas); espécie para baixo de 10 em 10 (por causa do troco)
+const arredBen=(A,k,v)=>{const d=(A?.pg||{})[k==='transp'?'tarifa':k];return d==='alim'||d==='livre'?Math.floor(v+1e-9):d==='natal'?Math.round(v*100)/100:floor10(v)};
 // passagens: em espécie arredonda para baixo no real; no NatalCard (recarga) vai o valor exato, em centavos
 const arredTransp=(v,natal)=>natal?Math.round(v*100)/100:Math.floor(v+1e-9);
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
