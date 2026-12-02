@@ -2019,6 +2019,11 @@ function renderCad(){
   return `<div class="${lim?'teste-alerta':'teste-info'}"><b>${lim?(n>LIMITE_TESTE?'⚠ Limite do período de teste ultrapassado':'⚠ Limite do período de teste atingido'):'Período de teste'}: ${nfmt(n)} de ${LIMITE_TESTE} dias trabalhados.</b>
     <span>${lim?`${esc(f.nome)} deve ser registrado antes de continuar trabalhando.`:`Faltam ${nfmt(LIMITE_TESTE-n)} dia(s). Depois disso, registre o funcionário como mensalista.`}</span>
     ${lim&&S.perfil==='dp'?`<button class="btn primary" data-govinc="${f.id}">Registrar como mensalista</button>`:''}</div>`})()}
+       ${(()=>{const ab=(f.lembretes||[]).filter(l=>!l.feito).map(l=>({l,d:diasAte(l.data)})).sort((a,b)=>a.d-b.d);if(!ab.length)return '';const perto=ab.some(x=>x.d<=LEMB_ANTES);
+         // lembretes pendentes no topo da ficha (a lista completa e o formulário ficam em "Lembretes do acordo", mais abaixo)
+         return `<div class="${perto?'teste-alerta':'teste-info'}" id="lembFicha"><b>🔔 Lembrete${ab.length>1?'s':''} do acordo</b>
+           ${ab.map(({l,d})=>`<span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span><b class="num">${esc(l.data)}</b> · ${esc(l.txt)} <span class="tag">${lembQuando(d)}</span></span>${dp?`<button class="btn" data-lembok="${f.id}:${l.id}">Feito</button>`:''}</span>`).join('')}
+           <span><button type="button" class="link-btn" data-lembver="1">Ver todos / adicionar</button></span></div>`})()}
        ${f.vinc==='mensalista'&&!f.saida&&(dp||ehContrato(f))?`<div class="teste-info" id="contratoFicha" style="${ehContrato(f)?'':'background:var(--surface-2);border-color:var(--line)'}">${ehContrato(f)?`<b>Contratado (sem carteira): ${brl(+f.contrato.valor)} por mês, ${f.contrato.forma==='quinzena'?'metade em cada quinzena':'pago no fim do mês'}</b><span>Pago pela conta ${f.conta?esc(f.conta):'(escolha a conta na aba Salários)'}. Não está na folha da contabilidade; o valor do contrato não entra no custo por obra (nota fiscal no Sienge). Benefícios: os do acordo.</span>`:`<span>Se ele não tem carteira assinada e recebe por contrato (nota fiscal), marque aqui.</span>`}
          ${dp&&S.contratoEdit!==f.id?`<span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" data-contratoedit="${f.id}">${ehContrato(f)?'Mudar contrato':'Contratado (sem carteira)'}</button>${ehContrato(f)?`<button class="btn" data-contratotirar="${f.id}">Não é mais contratado</button>`:''}</span>`:''}
          ${dp&&S.contratoEdit===f.id?`<form id="contratoForm" class="cad-form" style="margin:6px 0 0"><div class="form-grid"><div class="field"><label for="ctVal">Valor mensal do contrato (R$)</label><input type="text" id="ctVal" name="valor" inputmode="decimal" value="${f.contrato?.valor?nfmt2(+f.contrato.valor):''}" placeholder="0,00"></div>
@@ -2088,7 +2093,7 @@ const lembAvisar=fs=>lembAbertos(fs).filter(x=>x.d<=LEMB_ANTES);
 const lembQuando=d=>d<0?`venceu há ${-d} dia(s)`:d===0?'é hoje':`daqui a ${d} dia(s)`;
 function lembretesHTML(f){
   const dp=S.perfil==='dp',ls=f.lembretes||[],ab=ls.filter(l=>!l.feito).sort((a,b)=>diasAte(a.data)-diasAte(b.data)),ok=ls.filter(l=>l.feito);
-  let h=`<h3 class="sub">Lembretes do acordo</h3>`;
+  let h=`<h3 class="sub" id="lembLista">Lembretes do acordo</h3>`;
   h+=ab.length?`<div class="lemb-lista">${ab.map(l=>{const d=diasAte(l.data);return `<div class="lemb ${d<=LEMB_ANTES?'perto':''}"><span><b class="num">${esc(l.data)}</b> · ${esc(l.txt)} <span class="tag">${lembQuando(d)}</span></span>
       ${dp?`<span style="display:flex;gap:6px"><button class="btn" data-lembok="${f.id}:${l.id}">Feito</button><button class="btn" data-lembdel="${f.id}:${l.id}">Apagar</button></span>`:''}</div>`}).join('')}</div>`
     :`<p class="hint" style="margin:0">Nenhum lembrete pendente.</p>`;
@@ -3341,6 +3346,7 @@ $('#view').addEventListener('click',e=>{
   if(ag){const [id,aid]=ag.dataset.agdel.split(':'),f=byId(id),a=f?.agenda?.find(x=>x.id===aid);if(!a)return;
     if(!confirm(`Apagar o período programado de ${CODES[a.c].l.toLowerCase()} de ${a.de} a ${a.ate}?\n\nOs dias já preenchidos no ponto continuam; para tirá-los, corrija no calendário.`))return;
     f.agenda=f.agenda.filter(x=>x!==a);registrar(`${CODES[a.c].l} programada · ${f.nome}`,`${a.de} a ${a.ate}`,'Apagada','Período programado');render();return toast('Período programado apagado.')}
+  if(e.target.closest('[data-lembver]')){document.getElementById('lembLista')?.scrollIntoView({behavior:'smooth',block:'start'});return}
   const lb=e.target.closest('[data-lembok],[data-lembdel]');
   if(lb){const [id,lid]=(lb.dataset.lembok||lb.dataset.lembdel).split(':'),f=byId(id),l=f?.lembretes?.find(x=>x.id===lid);if(!l)return;
     if(lb.dataset.lembok){l.feito=new Date().toLocaleDateString('pt-BR');registrar(`Lembrete · ${f.nome}`,`${l.data} · ${l.txt}`,'Feito','Lembrete do acordo concluído');render();return toast('Lembrete concluído.')}
