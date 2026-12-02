@@ -676,6 +676,17 @@ function aplicarAgenda(f,item,denovo){
   }
   return r;
 }
+// mês seguinte (o dos benefícios adiantados): chave e dias úteis cobertos por férias/perícia/atestado/suspensão já programados
+const proxComp=()=>{const pm=(MES+1)%12,pa=MES===11?ANO+1:ANO;return pa+'-'+String(pm+1).padStart(2,'0')};
+function progProx(f){
+  const pm=(MES+1)%12,pa=MES===11?ANO+1:ANO,nd=new Date(pa,pm+1,0).getDate(),dias=new Set(),itens=[],porCod={};
+  for(const a of f.agenda||[]){if(!AG_COD.includes(a.c))continue;const de=lerData(a.de),ate=lerData(a.ate);if(!de||!ate)continue;let usou=false;
+    for(let d=1;d<=nd;d++){const dt=new Date(pa,pm,d),wd=dt.getDay();if(dt<de||dt>ate||wd===0||wd===6||FERIADOS_SET[d]||dias.has(d))continue;dias.add(d);usou=true;porCod[a.c]=(porCod[a.c]||0)+1}
+    if(usou)itens.push(a)}
+  return {n:dias.size,itens,porCod};
+}
+// dia de afastamento programado que já foi descontado nos benefícios adiantados (fechamento do mês anterior): não conta de novo
+const jaDescontadoAntes=(f,d,c)=>AG_COD.includes(c)&&(f.agenda||[]).some(a=>a.c===c&&a.descAnt?.[COMP]&&lerData(a.de)<=new Date(ANO,MES,d)&&lerData(a.ate)>=new Date(ANO,MES,d));
 const agNoMes=a=>{const de=lerData(a.de),ate=lerData(a.ate),k=ANO*12+MES;return !!de&&!!ate&&k>=de.getFullYear()*12+de.getMonth()&&k<=ate.getFullYear()*12+ate.getMonth()};
 function agendaHTML(f){
   const dp=S.perfil==='dp',ls=(f.agenda||[]).slice().sort((a,b)=>lerData(a.de)-lerData(b.de));
@@ -720,18 +731,21 @@ function calc(f){
   // meio dia (M): desconta meio dia da ajuda de custo e da alimentação, mas NÃO do café nem das passagens
   // (ele vai e volta da obra do mesmo jeito)
   let faltas=0,vazios=0,meios=0;
-  for(let d=1;d<=NDIAS;d++)if(exigeDia(f,d)){const r=p[d];if(!r){faltas++;vazios++;continue}if(CODES[r.c]?.neutro)continue;
+  for(let d=1;d<=NDIAS;d++)if(exigeDia(f,d)){const r=p[d];if(!r){faltas++;vazios++;continue}if(CODES[r.c]?.neutro||jaDescontadoAntes(f,d,r.c))continue;
     faltas+=ELEG.alim.includes(r.c)?(1-CODES[r.c].peso):1;if(r.c==='M')meios+=1-CODES.M.peso}
-  const diasSet=Math.max(0,DU_SET-faltas),faltasTC=faltas-meios,diasSetTC=Math.max(0,DU_SET-faltasTC);
+  // férias, perícia, atestado ou suspensão já programados no mês seguinte: os benefícios adiantados não pagam esses dias úteis
+  const pp=progProx(f),prog=pp.n,progTxt=prog?` − ${prog} dia(s) de ${Object.keys(pp.porCod).map(c=>CODES[c].l.toLowerCase()).join('/')} programado(s) em ${PROX_NOME}`:'';
+  const diasSet=Math.max(0,DU_SET-faltas-prog),faltasTC=faltas-meios,diasSetTC=Math.max(0,DU_SET-faltasTC-prog);
   const r={eleg:{},itens:{},faltas,vazios,diasSet};
   // bonificação: mês trabalhado; ajuda de custo e café: mês seguinte (adiantados), descontando as faltas do mês
   // bonificação pelos dias úteis trabalhados: cada falta em dia útil desconta (pedido do DP)
   r.eleg.bonif=eleg('bonif',true);
   if(A.ben.bonif!=null){const bruto=A.ben.bonif/DU_AGO*r.eleg.bonif;r.itens.bonif={bruto,valor:arredBen(A,'bonif',bruto),ref:MES_CURTO,f:`${brl(A.ben.bonif)} ÷ ${DU_AGO} dias úteis de ${MES_CURTO} × ${nfmt(r.eleg.bonif)} dias úteis trabalhados`}}
   if(A.ben.ajuda!=null&&A.ajudaFixa){const bruto=A.ben.ajuda;r.itens.ajuda={bruto,valor:arredBen(A,'ajuda',bruto),ref:PROX_NOME,f:`${brl(A.ben.ajuda)} · valor fixo do acordo (faltas de ${MES_CURTO} não descontam)`}}
-  for(const k of ['ajuda','cafe'])if(A.ben[k]!=null&&!(k==='ajuda'&&A.ajudaFixa)){const fk=k==='cafe'?faltasTC:faltas,ds=k==='cafe'?diasSetTC:diasSet,bruto=A.ben[k]/DU_SET*ds;r.itens[k]={bruto,valor:arredBen(A,k,bruto),ref:PROX_NOME,f:`${brl(A.ben[k])} ÷ ${DU_SET} dias úteis de ${PROX_NOME} × (${DU_SET} − ${nfmt(fk)} faltas de ${MES_CURTO}) dias${k==='cafe'&&meios?' (meio dia não desconta)':''}`}}
-  if(A.ben.alim!=null){const bruto=A.ben.alim/DU_SET*diasSet;r.itens.alim={bruto,valor:arredBen(A,'alim',bruto),ref:PROX_NOME,f:`${brl(A.ben.alim)} ÷ ${DU_SET} dias úteis de ${PROX_NOME} × (${DU_SET} − ${nfmt(faltas)} faltas de ${MES_CURTO}) dias`}}
-  if(A.tarifa!=null){const bruto=2*A.tarifa*diasSetTC,natal=A.pg?.tarifa==='natal';r.itens.transp={bruto,valor:arredTransp(bruto,natal),natal,ref:PROX_NOME,f:`2 × tarifa ${brl(A.tarifa)} × ${nfmt(diasSetTC)} dias${meios?' (meio dia não desconta)':''}`}}
+  for(const k of ['ajuda','cafe'])if(A.ben[k]!=null&&!(k==='ajuda'&&A.ajudaFixa)){const fk=k==='cafe'?faltasTC:faltas,ds=k==='cafe'?diasSetTC:diasSet,bruto=A.ben[k]/DU_SET*ds;r.itens[k]={bruto,valor:arredBen(A,k,bruto),ref:PROX_NOME,f:`${brl(A.ben[k])} ÷ ${DU_SET} dias úteis de ${PROX_NOME} × (${DU_SET} − ${nfmt(fk)} faltas de ${MES_CURTO}${progTxt}) dias${k==='cafe'&&meios?' (meio dia não desconta)':''}`}}
+  if(A.ben.alim!=null){const bruto=A.ben.alim/DU_SET*diasSet;r.itens.alim={bruto,valor:arredBen(A,'alim',bruto),ref:PROX_NOME,f:`${brl(A.ben.alim)} ÷ ${DU_SET} dias úteis de ${PROX_NOME} × (${DU_SET} − ${nfmt(faltas)} faltas de ${MES_CURTO}${progTxt}) dias`}}
+  if(A.tarifa!=null){const bruto=2*A.tarifa*diasSetTC,natal=A.pg?.tarifa==='natal';r.itens.transp={bruto,valor:arredTransp(bruto,natal),natal,ref:PROX_NOME,f:`2 × tarifa ${brl(A.tarifa)} × ${nfmt(diasSetTC)} dias${meios?' (meio dia não desconta)':''}${prog?` (${prog} dia(s) programado(s) em ${PROX_NOME} já descontados)`:''}`}}
+  r.prog=pp;
   r.acordo=A;
   const avDias=Object.entries(p).reduce((a,[d,x])=>a+(CODES[x.c].trab&&pagaDiaria(f,+d)?CODES[x.c].peso:0),0);
   if(temAvulso(f)&&avDias>0){const per=f.vh.length>1?` · período como avulso: ${f.vh.filter(x=>x.vinc==='avulso').map(x=>{const i=f.vh.indexOf(x),fim=f.vh[i+1]?f.vh[i+1].de-1:NDIAS;return dd(x.de)+' a '+dd(fim)}).join(', ')}`:'';
@@ -2946,6 +2960,8 @@ function aleloPadrao(f,total){
 }
 function gravarFech(f,q,alelo,cesta){
   const c=calc(f),aux=auxTotal(c);
+  // marca os afastamentos programados do mês seguinte que já foram descontados aqui (para não descontar de novo como falta)
+  if(c.prog?.n){const pk=proxComp();for(const a of c.prog.itens)a.descAnt={...(a.descAnt||{}),[pk]:true}}
   if(cesta===undefined)cesta=!!acordo(f).cesta;
   if(saidaDia(f))cesta=false; // quem sai não recebe a cesta do mês seguinte
   S.fechF[f.id]={quando:q,total:c.total,aux,alelo,pg:{...(acordo(f).pg||{})},especie:Math.round((aux-aleloSoma(alelo))*100)/100,cesta:!!acordo(f).cesta&&cesta,cestaValor:valorCesta(f),
