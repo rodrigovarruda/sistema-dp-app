@@ -473,11 +473,40 @@ const diasUteis=(ano,mes,fer,sab={})=>{let n=0;const nd=new Date(ano,mes+1,0).ge
 // Calendário do mês ajustável pelo DP (além dos feriados nacionais): feriados e folgas da categoria (fer) e sábados de
 // compensação (sab), por competência 'AAAA-MM'. Ex.: dezembro/2026: 24/12 feriado da construção civil em Natal e 31/12 folga
 // compensada em sábados.
-const CAL_EXTRA={'2026-12':{fer:{24:'Feriado da construção civil (Natal)',31:'Folga compensada (sábados)'},sab:{}}};
+// Cada dia guarda o nome (vale para todas as obras) ou {n:nome,cid:'CIDADE/UF'} (vale só para as obras daquela cidade).
+const CAL_EXTRA={'2026-12':{fer:{24:{n:'Feriado da construção civil (Natal)',cid:'NATAL/RN'},31:'Folga compensada (sábados)'},sab:{}}};
 const calKey=(ano,mes0)=>ano+'-'+String(mes0+1).padStart(2,'0');
-const feriadosDe=(ano,mes0)=>({...(FERIADOS_NAC[ano+'-'+mes0]||{}),...(CAL_EXTRA[calKey(ano,mes0)]?.fer||{})});
-const sabadosDe=(ano,mes0)=>({...(CAL_EXTRA[calKey(ano,mes0)]?.sab||{})});
-let SAB_AGO={},SAB_SET={};
+// cidade da obra normalizada ("Natal"/"RN" → "NATAL/RN"); obra sem cidade → ''
+const cidN=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
+const cidObra=o=>{const c=cidN(o?.cidade);return c&&!/^[—–-]+$/.test(c)?c+(cidN(o.uf)?'/'+cidN(o.uf):''):''};
+const calNome=v=>typeof v==='string'?v:v?.n||'';
+const calVale=(v,cid)=>typeof v==='string'||!v?.cid||v.cid===cid;
+const calFiltra=(o,cid)=>Object.fromEntries(Object.entries(o||{}).filter(([,v])=>calVale(v,cid)).map(([d,v])=>[d,calNome(v)]));
+// sem cidade: só o que vale para todas as obras
+const feriadosDe=(ano,mes0,cid='')=>({...(FERIADOS_NAC[ano+'-'+mes0]||{}),...calFiltra(CAL_EXTRA[calKey(ano,mes0)]?.fer,cid)});
+const sabadosDe=(ano,mes0,cid='')=>calFiltra(CAL_EXTRA[calKey(ano,mes0)]?.sab,cid);
+let SAB_AGO={},SAB_SET={},CAL_CACHE={};
+// cidades com dias próprios numa competência
+const calCids=k=>{const c=CAL_EXTRA[k]||{};return [...new Set([...Object.values(c.fer||{}),...Object.values(c.sab||{})].filter(v=>v&&typeof v==='object'&&v.cid).map(v=>v.cid))]};
+// calendário da cidade na competência aberta (e no mês seguinte), ou null quando é igual ao geral
+function calCid(cid){
+  if(!cid)return null;const key=COMP+'|'+cid;if(key in CAL_CACHE)return CAL_CACHE[key];
+  const pm=(MES+1)%12,pa=MES===11?ANO+1:ANO;
+  if(!calCids(COMP).includes(cid)&&!calCids(calKey(pa,pm)).includes(cid))return CAL_CACHE[key]=null;
+  const FA=feriadosDe(ANO,MES,cid),FS=feriadosDe(pa,pm,cid),SA=sabadosDe(ANO,MES,cid),SS=sabadosDe(pa,pm,cid);
+  return CAL_CACHE[key]={FA,FS,SA,SS,DA:diasUteis(ANO,MES,FA,SA),DS:diasUteis(pa,pm,FS,SS)};
+}
+// cidade do funcionário = cidade da obra em que está lotado (última lotação do mês)
+const cidF=f=>cidObra(OBRAS[f?.lot?.[f.lot.length-1]?.obra]);
+const calF=f=>calCid(cidF(f));
+// roda fn com o calendário da cidade do funcionário (feriados, sábados de compensação e dias úteis)
+function comCal(f,fn){const c=calF(f);if(!c)return fn();
+  const g=[FERIADOS_AGO,FERIADOS_SET,SAB_AGO,SAB_SET,DU_AGO,DU_SET];
+  FERIADOS_AGO=c.FA;FERIADOS_SET=c.FS;SAB_AGO=c.SA;SAB_SET=c.SS;DU_AGO=c.DA;DU_SET=c.DS;
+  try{return fn()}finally{[FERIADOS_AGO,FERIADOS_SET,SAB_AGO,SAB_SET,DU_AGO,DU_SET]=g}}
+// dia útil para o funcionário / dia de folga (fim de semana sem compensação ou feriado) para o funcionário
+const obrigF=(f,d)=>{const c=calF(f);return c?(!isWE(d)||!!c.SA[d])&&!c.FA[d]:obrig(d)};
+const folgaF=(f,d)=>{const c=calF(f),F=c?c.FA:FERIADOS_AGO,Sb=c?c.SA:SAB_AGO;return (isWE(d)&&!Sb[d])||!!F[d]};
 let DU_AGO=diasUteis(ANO,MES,FERIADOS_AGO), DU_SET=diasUteis(ANO,MES+1,FERIADOS_SET);
 
 const brl=v=>(+v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});
@@ -530,7 +559,7 @@ function setComp(ano,mes){
   MES_CURTO=MESES_LONGO[mes];MES_NOME=MES_CURTO+'/'+ano;COMP=ano+'-'+MM;
   const pm=(mes+1)%12,pa=mes===11?ano+1:ano;PROX_NOME=MESES_LONGO[pm];
   FERIADOS_AGO=feriadosDe(ano,mes);FERIADOS_SET=feriadosDe(pa,pm);SAB_AGO=sabadosDe(ano,mes);SAB_SET=sabadosDe(pa,pm);
-  DU_AGO=diasUteis(ano,mes,FERIADOS_AGO,SAB_AGO);DU_SET=diasUteis(pa,pm,FERIADOS_SET,SAB_SET);
+  DU_AGO=diasUteis(ano,mes,FERIADOS_AGO,SAB_AGO);DU_SET=diasUteis(pa,pm,FERIADOS_SET,SAB_SET);CAL_CACHE={};
   if(typeof QZ!=='undefined')QZ[2].fim=NDIAS;
   if(typeof renderCompSel==='function')renderCompSel();
 }
@@ -665,7 +694,7 @@ function pendencias(emp=S.empresa){
 // admissão que vale para o mês aberto (antes de uma readmissão, vale a admissão anterior)
 const admDe=f=>{const k=ANO*12+MES;for(const s of f.saidasAnteriores||[]){const rd=lerData(s.readmitidoEm||'');if(rd&&k<mesK(rd)&&s.admAnterior)return s.admAnterior}return f.adm};
 const admDia=f=>{const m=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(admDe(f)||'');if(!m)return 1;const k=+m[3]*12+(+m[2]-1),c=ANO*12+MES;return k<c?1:k>c?99:+m[1]};
-const exigeDia=(f,d)=>obrig(d)&&d>=admDia(f)&&!pagaDiaria(f,d)&&!(saidaDia(f)&&d>saidaDia(f));
+const exigeDia=(f,d)=>obrigF(f,d)&&d>=admDia(f)&&!pagaDiaria(f,d)&&!(saidaDia(f)&&d>saidaDia(f));
 // Férias, perícia e suspensão programadas: período de datas (pode passar de um mês para o outro).
 // Preenche os dias vazios do mês aberto (dias corridos, com fins de semana e feriados); o restante entra quando o mês seguinte for aberto.
 const AG_COD=['FE','AT','PE','SU']; // contam em dias corridos (com fins de semana e feriados)
@@ -731,7 +760,8 @@ function divergAV(emp=S.empresa){
     return {f,av,lanc:f.diariasLancadas??0};
   }).filter(x=>x.av!==x.lanc);
 }
-function calc(f){
+function calc(f){return comCal(f,()=>calc0(f))}
+function calc0(f){
   const p=S.ponto[f.id],A=acordo(f);
   // dias trabalhados como avulso são pagos por diária e não entram nos benefícios
   // soUteis: só dias úteis (seg. a sex., fora feriados); sábado/domingo/feriado trabalhado não compensa falta
@@ -813,7 +843,10 @@ function carregarLocal(){
     if(d.CESTAS)repl(CESTAS,d.CESTAS);
     for(const id in (d.S&&d.S.fechF)||{}){const x=d.S.fechF[id];if(x&&x.aux==null)x.aux=null}
     Object.values(d.FUNC||{}).flat().forEach(f=>{if(!f.vh)f.vh=[{de:1,vinc:f.vinc}];if(!f.acordos)f.acordos=[{desde:'2026-01',ben:{},tarifa:null,motivo:'—',quem:'DP'}];if(!f.lot)f.lot=[{de:1,obra:Object.keys(d.OBRAS||{})[0]}]});
-    repl(OBRAS,d.OBRAS);repl(DIARIAS,d.DIARIAS);repl(DIARIAS_HIST,d.DIARIAS_HIST);if(d.SALFUN)repl(SALFUN,d.SALFUN);if(d.CAL_EXTRA)repl(CAL_EXTRA,d.CAL_EXTRA);setComp(ANO,MES);Object.assign(S,d.S);S.persist=true;
+    repl(OBRAS,d.OBRAS);repl(DIARIAS,d.DIARIAS);repl(DIARIAS_HIST,d.DIARIAS_HIST);if(d.SALFUN)repl(SALFUN,d.SALFUN);if(d.CAL_EXTRA)repl(CAL_EXTRA,d.CAL_EXTRA);
+    // 24/12/2026 foi salvo antes de existir feriado por cidade: é só das obras de Natal
+    {const v=CAL_EXTRA['2026-12']?.fer?.[24];if(v==='Feriado da construção civil (Natal)')CAL_EXTRA['2026-12'].fer[24]={n:v,cid:'NATAL/RN'}}
+    setComp(ANO,MES);Object.assign(S,d.S);S.persist=true;
     $('#selEmp').value=S.empresa;return true}catch(e){return false}
 }
 function zerar(ano,mes){
@@ -1223,7 +1256,7 @@ function custoFunc(f,guia=0){
     if(diaEntrada(f)){const a=calcAdiant(f);if(a&&f.adiantQuando)for(const x of a.itens)it[x.k]+=x.valor;if(temCestaReg(f))it.cesta+=valorCesta(f)}
     else{const pv=S.comps?.[prevKey()]?.fechF?.[f.id];
       if(pv&&pv.itens){for(const k of ['ajuda','cafe','alim','transp'])it[k]+=pv.itens[k]||0;if(pv.cesta)it.cesta+=pv.cestaValor!=null?pv.cestaValor:valorCesta(f)}
-      else{est=true;for(const k of ['ajuda','cafe','alim'])it[k]+=A.ben[k]||0;if(A.tarifa)it.transp+=arredTransp(2*A.tarifa*DU_AGO,A.pg?.tarifa==='natal');if(A.cesta)it.cesta+=valorCesta(f)}}
+      else{est=true;for(const k of ['ajuda','cafe','alim'])it[k]+=A.ben[k]||0;if(A.tarifa)it.transp+=arredTransp(2*A.tarifa*(calF(f)?.DA??DU_AGO),A.pg?.tarifa==='natal');if(A.cesta)it.cesta+=valorCesta(f)}}
   }
   it.guias=guia;
   const dia=f.diaria||DIARIAS[f.funcao]||0,out={};
@@ -1301,16 +1334,22 @@ function imprimirCusto(det){
 function calFormHTML(){
   const pm=(MES+1)%12,pa=MES===11?ANO+1:ANO,kp=calKey(pa,pm);
   const lista=(ano,mes0,k)=>{const c=CAL_EXTRA[k]||{},nac=FERIADOS_NAC[ano+'-'+mes0]||{},m2=String(mes0+1).padStart(2,'0');
-    const item=(d,t,tipo,cod)=>`<li><b>${String(d).padStart(2,'0')}/${m2}</b> · ${esc(t)} <span class="hint">(${tipo})</span>${cod?` <button class="link-btn" data-caldel="${k}|${cod}:${d}">tirar</button>`:''}</li>`;
+    const item=(d,v,tipo,cod)=>`<li><b>${String(d).padStart(2,'0')}/${m2}</b> · ${esc(calNome(v))} <span class="hint">(${tipo} · ${v?.cid?'só '+esc(v.cid):'todas as obras'})</span>${cod?` <button class="link-btn" data-caldel="${k}|${cod}:${d}">tirar</button>`:''}</li>`;
     const its=[...Object.entries(nac).map(([d,t])=>item(d,t,'feriado nacional')),...Object.entries(c.fer||{}).map(([d,t])=>item(d,t,'feriado/folga','fer')),...Object.entries(c.sab||{}).map(([d,t])=>item(d,t,'sábado de compensação','sab'))];
     return its.length?`<ul style="margin:4px 0 6px">${its.join('')}</ul>`:'<p class="hint" style="margin:4px 0 6px">Nenhum feriado ou folga.</p>'};
+  // dias úteis por cidade (quando alguma cidade tem dias próprios)
+  const cids=[...new Set([...calCids(COMP),...calCids(kp)])].sort(),porCid=campo=>cids.length?` <span class="hint">(${cids.map(c=>`${esc(c)}: ${calCid(c)?.[campo]}`).join(' · ')}; demais cidades: ${campo==='DA'?DU_AGO:DU_SET})</span>`:'';
+  const ativas=Object.values(OBRAS).filter(o=>o.status!=='Concluída'),cidades=[...new Set([...ativas.map(cidObra).filter(Boolean),...cids])].sort(),semCid=ativas.filter(o=>!cidObra(o));
   return `<div style="padding:12px 14px 0"><div class="cad-form" style="margin:0"><h3 class="sub" style="margin-top:0">Feriados e compensações · ${MES_NOME}</h3>
     ${S.calNovo?`<p class="banner-warn" style="margin:0 0 8px;padding:8px 10px;border-radius:6px;background:#fff4d6;color:#6b4a00"><b>Mês novo aberto.</b> Antes de lançar o ponto, confira os feriados e informe os dias em que não vamos trabalhar (folgas) e os sábados de compensação, deste mês e do próximo.</p>`:''}
     <p class="hint" style="margin:0">Feriado ou folga: deixa de ser dia útil (não é cobrado no ponto, não paga passagem nem tira bonificação). Sábado de compensação: vira dia útil (é cobrado no ponto e paga passagem).</p>
-    <div style="display:flex;gap:28px;flex-wrap:wrap;margin-top:6px"><div><b>${MES_NOME}</b> · ${DU_AGO} dias úteis${lista(ANO,MES,COMP)}</div>
-    <div><b>${PROX_NOME}</b> · ${DU_SET} dias úteis <span class="hint">(base dos benefícios adiantados no fechamento deste mês)</span>${lista(pa,pm,kp)}</div></div>
+    <p class="hint" style="margin:4px 0 0">Feriado de uma cidade só (ex.: o da construção civil de Natal) vale para os funcionários lotados nas obras daquela cidade.</p>
+    ${semCid.length?`<p class="err" style="margin:4px 0 0">Obras sem cidade cadastrada (o feriado de uma cidade não vale para elas): ${semCid.map(o=>esc(o.nome)).join(', ')}. Corrija na aba Obras.</p>`:''}
+    <div style="display:flex;gap:28px;flex-wrap:wrap;margin-top:6px"><div><b>${MES_NOME}</b> · ${DU_AGO} dias úteis${porCid('DA')}${lista(ANO,MES,COMP)}</div>
+    <div><b>${PROX_NOME}</b> · ${DU_SET} dias úteis${porCid('DS')} <span class="hint">(base dos benefícios adiantados no fechamento deste mês)</span>${lista(pa,pm,kp)}</div></div>
     <form id="calForm" class="form-grid" style="align-items:end;margin-top:6px"><div class="field"><label for="calDia">Dia</label><input type="text" id="calDia" name="dia" data-date="1" inputmode="numeric" placeholder="DD/MM/AAAA"></div>
       <div class="field"><label for="calTipo">Tipo</label><select id="calTipo" name="tipo"><option value="fer">Feriado ou folga</option><option value="sab">Sábado de compensação (trabalhado)</option></select></div>
+      <div class="field"><label for="calCid">Vale para</label><select id="calCid" name="cid"><option value="">Todas as obras</option>${cidades.map(c=>`<option value="${esc(c)}">Só ${esc(c)}</option>`).join('')}</select></div>
       <div class="field"><label for="calNome">Descrição</label><input type="text" id="calNome" name="nome" placeholder="Ex.: Feriado da construção civil"></div>
       <div class="actions" style="margin:0"><button class="btn primary" type="submit">Incluir</button><button class="btn" type="button" data-calabrir="1">Fechar</button></div><div id="formErr" class="err" style="flex-basis:100%"></div></form></div></div>`;
 }
@@ -1621,7 +1660,7 @@ function painelStatus(){
   return `<div class="st-painel" role="region" aria-label="${esc(tit)}"><div class="st-topo"><b>${esc(tit)}</b><button class="btn" data-st="${k}">Fechar</button></div><div class="st-lista">${corpo||'<p class="hint">Nada a mostrar.</p>'}</div></div>`;
 }
 function cellHTML(f,d){
-  const r=S.ponto[f.id][d],can=podeEditar(f,d),we=isWE(d)||!!FERIADOS_AGO[d];
+  const r=S.ponto[f.id][d],can=podeEditar(f,d),we=folgaF(f,d);
   const pend=!r&&exigeDia(f,d)&&d<=ateOntem();
   const unl=r&&CODES[r.c].trab&&r.o&&!resolve(r.o);
   const title=`${f.nome} · ${WD_LONG[dow(d)]} ${dd(d)} · ${r?CODES[r.c].l+(r.o?' · '+r.o:'')+(r.obs?' · '+r.obs:''):'Não informado'}${can?'':' · sem permissão para editar'}`;
@@ -1638,7 +1677,10 @@ function renderPlanilha(){
     ${S.faltasForm?faltasFormHTML():''}${S.calForm&&S.perfil==='dp'?calFormHTML():''}`;
   if(!fs.length){$('#view').innerHTML=h+`<div class="empty">${S.planObra?'Nenhum funcionário lotado ou com dia trabalhado nesta obra no mês.':'Nenhum funcionário no seu escopo.'}</div></section>`;return}
   h+=`<div class="scroller plan-scroll" id="planScroll"><table class="grid${S.planNomes?'':' compacta'}"><thead><tr><th class="name">Funcionário</th>`;
-  for(let d=1;d<=NDIAS;d++)h+=`<th class="${(isWE(d)&&!SAB_AGO[d])||FERIADOS_AGO[d]?'we':''} num" ${FERIADOS_AGO[d]?`title="Feriado/folga: ${esc(FERIADOS_AGO[d])}"`:SAB_AGO[d]?`title="${esc(SAB_AGO[d])}"`:''}>${d}<span class="wd">${FERIADOS_AGO[d]?'FER':SAB_AGO[d]?'COMP':WD[dow(d)]}</span></th>`;
+  // dias só de uma cidade (ex.: 24/12 só em Natal): marcados com * e a cidade no título; a célula de cada funcionário segue a cidade dele
+  const ce=CAL_EXTRA[COMP]||{},soCid=(o,d)=>{const v=o?.[d];return v&&typeof v==='object'&&v.cid?v:null};
+  for(let d=1;d<=NDIAS;d++){const fc=soCid(ce.fer,d),sc=soCid(ce.sab,d);
+    h+=`<th class="${(isWE(d)&&!SAB_AGO[d])||FERIADOS_AGO[d]?'we':''} num" ${FERIADOS_AGO[d]?`title="Feriado/folga: ${esc(FERIADOS_AGO[d])}"`:SAB_AGO[d]?`title="${esc(SAB_AGO[d])}"`:fc?`title="Feriado/folga só em ${esc(fc.cid)}: ${esc(fc.n)}"`:sc?`title="Sábado de compensação só em ${esc(sc.cid)}: ${esc(sc.n)}"`:''}>${d}<span class="wd">${FERIADOS_AGO[d]?'FER':SAB_AGO[d]?'COMP':fc?'FER*':sc?'COMP*':WD[dow(d)]}</span></th>`}
   h+=`<th>Dias trab.</th></tr></thead><tbody>`;
   for(const f of fs){
     let t=0;for(const d in S.ponto[f.id]){const c=S.ponto[f.id][d].c;if(CODES[c].trab)t+=CODES[c].peso}
@@ -1682,7 +1724,8 @@ function travasBase(f,itens){
     ${itens.some(i=>i.b)?'<input type="text" id="motReabCal" placeholder="Motivo da reabertura (obrigatório)" style="width:100%">':''}
     <p class="hint" style="margin:0">Ao reabrir e fechar de novo, o recibo é emitido em uma nova versão.</p></div>`;
 }
-function renderCal(){
+function renderCal(){const f=byId(S.calEmp);return f?comCal(f,renderCal0):renderCal0()}
+function renderCal0(){
   const fs=visiveis();
   if(!fs.find(f=>f.id===S.calEmp))S.calEmp=fs[0]?.id;
   const f=byId(S.calEmp);
@@ -2379,8 +2422,10 @@ $('#view').addEventListener('submit',e=>{
     const k=calKey(d.getFullYear(),d.getMonth()),dia=d.getDate(),w=d.getDay();
     if(tipo==='sab'&&w!==6)return err('Sábado de compensação precisa ser um sábado.');
     if(tipo==='fer'&&(w===0||w===6))return err('Feriado ou folga num fim de semana não muda nada (já não é dia útil).');
-    const c=CAL_EXTRA[k]=CAL_EXTRA[k]||{fer:{},sab:{}};c.fer=c.fer||{};c.sab=c.sab||{};c[tipo][dia]=nome;
-    registrar(`Calendário · ${compLabel(k)}`,'—',`${fmtData(d)}: ${nome} (${tipo==='sab'?'sábado de compensação':'feriado/folga'})`,'Feriados e compensações');
+    const c=CAL_EXTRA[k]=CAL_EXTRA[k]||{fer:{},sab:{}};c.fer=c.fer||{};c.sab=c.sab||{};const cid=fm.cid.value;
+    if(c[tipo==='sab'?'fer':'sab'][dia])return err('Esse dia já está cadastrado com o outro tipo. Tire antes de incluir de novo.');
+    c[tipo][dia]=cid?{n:nome,cid}:nome;
+    registrar(`Calendário · ${compLabel(k)}`,'—',`${fmtData(d)}: ${nome} (${tipo==='sab'?'sábado de compensação':'feriado/folga'} · ${cid?'só '+cid:'todas as obras'})`,'Feriados e compensações');
     setComp(ANO,MES);render();return toast(`${fmtData(d)} incluído. Dias úteis de ${MES_NOME}: ${DU_AGO}.`);
   }
   if(fm.id==='contratoForm'){
@@ -2472,7 +2517,7 @@ $('#view').addEventListener('submit',e=>{
   }
   if(fm.id==='mesForm'){
     const f=byId(S.calEmp),obra=fm.obra.value;let n=0;
-    for(let d=1;d<=NDIAS;d++){if(isWE(d)||FERIADOS_AGO[d]||S.ponto[f.id][d]||!podeEditar(f,d))continue;S.ponto[f.id][d]={c:'P',o:obra};n++}
+    for(let d=1;d<=NDIAS;d++){if(!obrigF(f,d)||S.ponto[f.id][d]||!podeEditar(f,d))continue;S.ponto[f.id][d]={c:'P',o:obra};n++}
     if(!n)return toast('Nenhum dia útil vazio e liberado neste mês.');
     registrar(`${f.nome} · ${MES_NOME}`,'Dias vazios',`${n} dia(s) lançados como ${obra}`,'Preencher o mês inteiro');
     render();return toast(noLimite(f)?`${n} dia(s) lançados. Atenção: ${f.nome} passou do limite de ${LIMITE_TESTE} dias do período de teste (${nfmt(diasTeste(f))} dias). Registre como mensalista.`:`${n} dia(s) lançados em ${obra} para ${f.nome}.`);
@@ -2515,7 +2560,7 @@ $('#view').addEventListener('submit',e=>{
     let parouTeste=false;
     // férias, perícia e suspensão contam em dias corridos: entram também nos fins de semana e feriados (por cima do X)
     const corrido=AG_COD.includes(cod);
-    for(let d=de;d<=ate;d++){if(!corrido&&!fm.fds.checked&&(isWE(d)||FERIADOS_AGO[d]))continue;if((corrido?!livreParaAfast(f,d):S.ponto[f.id][d])||!podeEditar(f,d))continue;
+    for(let d=de;d<=ate;d++){if(!corrido&&!fm.fds.checked&&folgaF(f,d))continue;if((corrido?!livreParaAfast(f,d):S.ponto[f.id][d])||!podeEditar(f,d))continue;
 
       S.ponto[f.id][d]={c:cod,o:cod==='P'?fm.obra.value:''};if(obs)S.ponto[f.id][d].obs=obs;n++}
     parouTeste=noLimite(f);
@@ -2937,7 +2982,8 @@ function quinzenaHTML(dp){
 const diaEntrada=f=>{
   if(f.vh[0].vinc==='avulso'&&!porPrazo(f)){const m=f.vh.find(x=>x.vinc==='mensalista');return m&&m.de>1?m.de:null}
   const m=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(f.adm||'');return m&&+m[3]===ANO&&+m[2]-1===MES?+m[1]:null};
-function calcAdiant(f){
+function calcAdiant(f){return comCal(f,()=>calcAdiant0(f))}
+function calcAdiant0(f){
   const de=diaEntrada(f);if(!de)return null;
   const A=acordo(f);let dias=0;for(let d=de;d<=NDIAS;d++)if(obrig(d))dias++;
   const it=[];
@@ -3254,7 +3300,7 @@ $('#view').addEventListener('click',e=>{
   if(spe){S.salpEdit=spe.dataset.salpedit||null;render();if(S.salpEdit)$('#salpForm')?.scrollIntoView({block:'center'});return}
   if(e.target.closest('[data-calabrir]')){S.calForm=!S.calForm;S.calNovo=false;return render()}
   const cdl=e.target.closest('[data-caldel]');
-  if(cdl){const [k,resto]=cdl.dataset.caldel.split('|'),[tipo,dia]=resto.split(':'),c=CAL_EXTRA[k];if(!c?.[tipo]?.[dia])return;const nome=c[tipo][dia],dt=`${String(dia).padStart(2,'0')}/${k.slice(5)}/${k.slice(0,4)}`;delete c[tipo][dia];
+  if(cdl){const [k,resto]=cdl.dataset.caldel.split('|'),[tipo,dia]=resto.split(':'),c=CAL_EXTRA[k];if(!c?.[tipo]?.[dia])return;const nome=calNome(c[tipo][dia]),dt=`${String(dia).padStart(2,'0')}/${k.slice(5)}/${k.slice(0,4)}`;delete c[tipo][dia];
     registrar(`Calendário · ${compLabel(k)}`,`${dt}: ${nome}`,'Retirado','Feriados e compensações');setComp(ANO,MES);render();return toast(`${dt} retirado.`)}
   const cte=e.target.closest('[data-contratoedit]');
   if(cte){S.contratoEdit=cte.dataset.contratoedit||null;render();if(S.contratoEdit)$('#contratoForm')?.scrollIntoView({block:'center'});return}
@@ -3336,7 +3382,7 @@ $('#view').addEventListener('click',e=>{
   if(e.target.closest('[data-plannomes]')){S.planNomes=!S.planNomes;return render()}
   if(e.target.closest('[data-xfds]')){
     let n=0;
-    for(const f of visiveis())for(let d=1;d<=NDIAS;d++)if(!obrig(d)&&!S.ponto[f.id][d]&&podeEditar(f,d)){S.ponto[f.id][d]={c:'X',o:''};n++}
+    for(const f of visiveis())for(let d=1;d<=NDIAS;d++)if(!obrigF(f,d)&&!S.ponto[f.id][d]&&podeEditar(f,d)){S.ponto[f.id][d]={c:'X',o:''};n++}
     if(n)registrar(`Planilha ${nomeEmp()} · ${MES_NOME}`,'Fins de semana em branco',`X em ${n} dia(s)`,'Preenchimento em lote pelo DP');
     render();return toast(n?`X marcado em ${n} dias de fim de semana.`:'Nenhum fim de semana em branco.');
   }
