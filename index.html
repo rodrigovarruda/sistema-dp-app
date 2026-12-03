@@ -3495,6 +3495,19 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&ED)fecharEditor()})
 // envia as alterações e, quando outra pessoa salva, a tela se atualiza sozinha.
 const NUVEM={url:'https://ccducizropbzcuyrvirm.supabase.co',chave:'sb_publishable_6mi2_dgaQg086JMXfezZZg_CPYJPeGS',id:LS.includes('teste')?'teste':'piloto'};
 const nvDados=()=>{try{return localStorage.getItem(LS)||''}catch(e){return ''}};
+// Os dados vão comprimidos para a nuvem ("gz:" + gzip em base64, ~7× menor): o plano gratuito do Supabase limita o tráfego
+// de saída (egress) por mês. Dados antigos, sem o prefixo, continuam sendo lidos.
+async function nvComprimir(txt){
+  if(typeof CompressionStream==='undefined')return txt;
+  const buf=new Uint8Array(await new Response(new Blob([txt]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+  let bin='';for(let i=0;i<buf.length;i+=0x8000)bin+=String.fromCharCode.apply(null,buf.subarray(i,i+0x8000));
+  return 'gz:'+btoa(bin);
+}
+async function nvAbrir(txt){
+  if(!txt||!txt.startsWith('gz:'))return txt;
+  const bin=atob(txt.slice(3)),buf=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)buf[i]=bin.charCodeAt(i);
+  return await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
 // o que a pessoa digitou e ainda não salvou (ex.: valor do Alelo ao fechar a quinzena, campos de um formulário aberto)
 // é guardado quando a alteração de outra pessoa redesenha a tela, e volta para o mesmo campo, com o cursor
 const campoChave=el=>el.id?'#'+CSS.escape(el.id):el.form&&el.form.id&&el.name?`#${CSS.escape(el.form.id)} [name="${el.name}"]`:null;
@@ -3520,7 +3533,7 @@ async function nvEnviar(){
   if(d===NV.ultimo){NV.pendente=false;nvSt('✓ Salvo','ok');return}
   NV.salvando=true;
   try{
-    const {data,error}=await NV.cli.rpc('salvar_estado',{p_id:NUVEM.id,p_dados:d,p_versao_base:NV.versao});
+    const {data,error}=await NV.cli.rpc('salvar_estado',{p_id:NUVEM.id,p_dados:await nvComprimir(d),p_versao_base:NV.versao});
     if(error)throw error;
     if(data<0){
       // outra pessoa salvou antes: vale a versão dela
@@ -3534,11 +3547,12 @@ async function nvEnviar(){
 async function nvPuxar(){
   const {data,error}=await NV.cli.from('estado').select('versao,dados,atualizado_por').eq('id',NUVEM.id).maybeSingle();
   if(error)throw error;
-  if(data&&data.versao>NV.versao)nvAplicar(data);
+  // alteração feita nesta tela enquanto baixava: não sobrescreve; o envio dela detecta o conflito e avisa
+  if(data&&data.versao>NV.versao){data.dados=await nvAbrir(data.dados);if(NV.pendente||NV.salvando)return data;nvAplicar(data)}
   return data;
 }
 function nvAplicar(row){
-  NV.versao=row.versao;NV.depois=false;NV.bloq=false;
+  NV.versao=row.versao;NV.depois=false;NV.bloq=false;NV.remota=false;
   try{localStorage.setItem(LS,row.dados)}catch(e){}
   // cada pessoa continua na empresa que estava vendo
   const emp=S.empresa,dig=nvGuardarDigitado();NV.aplicando=true;
@@ -3551,13 +3565,20 @@ async function nvChegou(){
   if(nvModalAberto()){NV.depois=true;nvSt('↻ Alteração de outra pessoa · atualiza ao fechar a janela','sv');return}
   try{const r=await nvPuxar();if(r&&r.atualizado_por&&r.atualizado_por!==NV.email)toast('Dados atualizados por '+nomeDe(r.atualizado_por)+'.')}catch(e){console.error(e)}
 }
+// Alterações de outra pessoa: sem "tempo real" (ele mandava os dados inteiros para cada tela aberta a cada clique salvo e
+// estourou o limite de tráfego do Supabase em 12/2026). Cada tela confere só o número da versão (poucos bytes) a cada 15 s,
+// com a janela visível, e só baixa os dados se alguém está usando esta tela (mexeu nos últimos 2 minutos, ou ao mexer/voltar).
+const NV_ATIVO_MS=120000;
 function nvOuvir(){
-  // o filtro por id não funcionou no Supabase; o ambiente (piloto/teste) é conferido aqui
-  NV.cli.channel('estado-'+NUVEM.id).on('postgres_changes',{event:'*',schema:'public',table:'estado'},p=>{
-    const n=p.new||{};if(n.id&&n.id!==NUVEM.id)return;if(!n.versao||n.versao>NV.versao)nvChegou()}).subscribe((s,err)=>{NV.rt=s;if(err)console.error('tempo real:',err)});
+  NV.mexeu=Date.now();
+  const buscar=()=>{if(NV.remota&&!NV.salvando&&!NV.pendente)nvChegou()};
+  for(const ev of ['pointerdown','keydown'])document.addEventListener(ev,()=>{NV.mexeu=Date.now();buscar()},true);
+  const conferir=async()=>{if(document.hidden||!NV.pronto)return;
+    try{const {data}=await NV.cli.from('estado').select('versao').eq('id',NUVEM.id).maybeSingle();
+      if(data&&data.versao>NV.versao){NV.remota=true;if(Date.now()-NV.mexeu<NV_ATIVO_MS)buscar();else nvSt('↻ Há alterações de outra pessoa · atualiza ao mexer na tela','sv')}}catch(e){}};
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden){NV.mexeu=Date.now();conferir()}});
   setInterval(()=>{if(NV.depois&&!nvModalAberto())nvChegou()},1500);
-  // garantia: confere a versão a cada 30 s, caso a conexão em tempo real caia
-  setInterval(async()=>{try{const {data}=await NV.cli.from('estado').select('versao').eq('id',NUVEM.id).maybeSingle();if(data&&data.versao>NV.versao)nvChegou()}catch(e){}},30000);
+  setInterval(conferir,15000);
 }
 function nvTelaLogin(msg,email=''){
   nvTela(`<form class="panel" id="nvForm"><div><h2>Entrar no Sistema DP</h2><span class="hint">Use o seu e-mail e a sua senha.</span></div>
@@ -3576,6 +3597,7 @@ async function nvEntrou(sess){
   try{
     const {data:row,error}=await NV.cli.from('estado').select('versao,dados,atualizado_por').eq('id',NUVEM.id).maybeSingle();
     if(error)throw error;
+    if(row)row.dados=await nvAbrir(row.dados);
     let rest=false;try{rest=localStorage.getItem(LS+'.restaurar')==='1'}catch(e){}
     const local=nvDados();
     if(row&&!rest){
