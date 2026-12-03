@@ -1003,7 +1003,7 @@ function renderRelatorios(){
     <span class="rel-dia"><label for="relDia" class="hint">Dia</label><button class="btn" data-reldia="-1" ${dr<=1?'disabled':''} aria-label="Dia anterior">◀</button>
       <select id="relDia" aria-label="Dia do relatório">${Array.from({length:NDIAS},(_,i)=>i+1).map(d=>`<option value="${d}" ${d===dr?'selected':''}>${nd(d)}${isWE(d)||FERIADOS_AGO[d]?' ·':''}</option>`).join('')}</select>
       <button class="btn" data-reldia="1" ${dr>=NDIAS?'disabled':''} aria-label="Próximo dia">▶</button><button class="btn" data-reldia="hoje">Hoje</button>
-      <button class="btn" data-relimp="1">Imprimir</button><button class="btn primary" data-faltasabrir="1">Relatório por período</button>${S.perfil==='dp'?'<button class="btn primary" data-pagabrir="1">Relatório de pagamentos</button><button class="btn primary" data-pagqabrir="1">Pagamentos da quinzena por obra</button>':''}</span></div>
+      <button class="btn" data-relimp="1">Imprimir</button><button class="btn primary" data-faltasabrir="1">Relatório por período</button><button class="btn primary" data-semreg="1">Trabalhando sem registro</button>${S.perfil==='dp'?'<button class="btn primary" data-pagabrir="1">Relatório de pagamentos</button><button class="btn primary" data-pagqabrir="1">Pagamentos da quinzena por obra</button>':''}</span></div>
     ${S.faltasForm?`<div style="padding:12px 14px 0">${faltasFormHTML()}</div>`:''}${S.pagForm&&S.perfil==='dp'?`<div style="padding:12px 14px 0">${pagFormHTML()}</div>`:''}${S.pagQForm&&S.perfil==='dp'?`<div style="padding:12px 14px 0">${pagQFormHTML()}</div>`:''}
     <div style="padding:14px">
       <div class="ac-cards">${card('Funcionários',R.base.length,'todas as empresas')}${R.agora.map(g=>card(g.l,g.fs.length,refTxt())).join('')}${card('Avulsos',R.avulsos.length,MES_NOME)}${card('Em aviso prévio',R.aviso.length,'até o fim do aviso')}${card('Saídas no mês',R.saidas.length,MES_NOME)}</div>
@@ -1016,6 +1016,27 @@ function renderRelatorios(){
       <h3 class="sub">Programados daqui para a frente</h3><div class="scroller">${T.prog}</div>
       <h3 class="sub">Funcionários por obra <span class="hint" style="font-weight:400">(lotação ${refTxt()})</span></h3><div class="scroller">${T.obras}</div>
     </div></section>`;
+}
+// Quem está trabalhando sem registro (carteira), por obra onde está trabalhando de fato: avulsos sem prazo (período de teste),
+// avulsos por prazo e contratados sem carteira (nota fiscal). Situação no dia de referência dos relatórios.
+function relatorioSemRegistro(){
+  const R=dadosRelatorios(),dr=R.dr;
+  const tipo=f=>ehContrato(f)?3:f.avulsoPrazo?2:1,TIPO={1:'Avulso sem prazo',2:'Avulso por prazo',3:'Contratado (sem carteira)'};
+  const sit=f=>tipo(f)===3?`Contrato de ${brl(+f.contrato.valor)}/mês (nota fiscal)`:tipo(f)===2?`Até ${f.avulsoPrazo.ate}`:noLimite(f)?`No limite do teste (${nfmt(diasTeste(f))} de ${LIMITE_TESTE} dias): registrar`:`Em teste · ${nfmt(diasTeste(f))} de ${LIMITE_TESTE} dias`;
+  const ult=f=>{const p=S.ponto[f.id]||{};for(let d=dr;d>=1;d--)if(p[d]&&CODES[p[d].c]?.trab)return `${dd(d)}/${ANO}`;return '—'};
+  const fs=R.base.filter(f=>f.vinc==='avulso'||ehContrato(f)).map(f=>({f,o:obraTrabalho(f,dr),t:tipo(f)}))
+    .sort((a,b)=>(OBRAS[a.o]?.nome||'~').localeCompare(OBRAS[b.o]?.nome||'~')||a.t-b.t||a.f.nome.localeCompare(b.f.nome));
+  const cont=[1,2,3].map(t=>`${TIPO[t]}: <b>${fs.filter(x=>x.t===t).length}</b>`).join(' · ');
+  let corpo='',obraAnt=null;
+  for(const x of fs){if(x.o!==obraAnt){obraAnt=x.o;const n=fs.filter(y=>y.o===x.o).length;corpo+=`<tr class="obra"><td colspan="6">${esc(OBRAS[x.o]?.nome||'Sem obra')} <span class="hint">(${OBRAS[x.o]?.empresa||'—'} · ${n} pessoa(s))</span></td></tr>`}
+    corpo+=`<tr><td style="text-align:left"><b>${esc(x.f.nome)}</b><br><span class="sub">${esc(x.f.funcao)}${x.f.cpf?' · '+esc(x.f.cpf):''}</span></td><td style="text-align:left">${empresaDe(x.f)}</td><td style="text-align:left">${TIPO[x.t]}</td>
+      <td style="text-align:left;white-space:normal">${esc(sit(x.f))}</td><td>${esc(x.f.adm||'—')}</td><td>${ult(x.f)}</td></tr>`}
+  const plan=[['Obra','Empresa da obra','Funcionário','CPF','Função','Empresa','Tipo','Situação','Desde','Último dia trabalhado'],
+    ...fs.map(x=>[OBRAS[x.o]?.nome||'Sem obra',OBRAS[x.o]?.empresa||'',x.f.nome,x.f.cpf||'',x.f.funcao,empresaDe(x.f),TIPO[x.t],sit(x.f),x.f.adm||'',ult(x.f)])];
+  janelaRelatorio({planilha:{arquivo:`trabalhando sem registro ${dd(dr).replace('/','-')}-${ANO}`,linhas:plan},
+    titulo:`Trabalhando sem registro · ${dd(dr)}/${ANO}`,meta:`${fs.length} pessoa(s) · ${cont.replace(/<\/?b>/g,'')}`,logo:EMPRESAS.CONARTE?.logo,
+    tabela:`<style>tr.obra td{font-weight:700;background:#f2f2f2}.sub,.hint{color:#555;font-size:9px}</style>${fs.length?`<table><thead><tr><th style="text-align:left">Funcionário</th><th style="text-align:left">Empresa</th><th style="text-align:left">Tipo</th><th style="text-align:left">Situação</th><th>Desde</th><th>Último dia trabalhado</th></tr></thead><tbody>${corpo}</tbody></table>`:'<p>Ninguém trabalhando sem registro.</p>'}`,
+    nota:'Obra = onde a pessoa trabalhou por último no ponto até o dia do relatório (se não trabalhou no mês, a obra de lotação). Avulso sem prazo = em período de teste, até registrar como mensalista ou dispensar. "Desde" = início do teste, do prazo ou do contrato.'});
 }
 function imprimirRelatorios(){
   const R=dadosRelatorios(),T=tabelasRelatorios(R),h=t=>`<h2 style="font-size:13px;text-transform:uppercase;margin:14px 0 4px">${t}</h2>`;
@@ -3276,6 +3297,7 @@ $('#view').addEventListener('click',e=>{
   if(e.target.closest('[data-pagabrir]')){S.pagForm=!S.pagForm;return render()}
   if(e.target.closest('[data-pagfechar]')){S.pagForm=false;return render()}
   if(e.target.closest('[data-pagqabrir]')){S.pagQForm=!S.pagQForm;return render()}
+  if(e.target.closest('[data-semreg]'))return relatorioSemRegistro();
   if(e.target.closest('[data-pagqfechar]')){S.pagQForm=false;return render()}
   const rd=e.target.closest('[data-reldia]');
   if(rd){const v=rd.dataset.reldia;S.relDia=v==='hoje'?diaHoje():Math.min(NDIAS,Math.max(1,diaRef()+(+v)));S.relDiaComp=COMP;return render()}
