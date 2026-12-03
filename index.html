@@ -1024,7 +1024,12 @@ function relatorioSemRegistro(){
   const tipo=f=>ehContrato(f)?3:f.avulsoPrazo?2:1,TIPO={1:'Avulso sem prazo',2:'Avulso por prazo',3:'Contratado (sem carteira)'};
   const sit=f=>tipo(f)===3?`Contrato de ${brl(+f.contrato.valor)}/mês (nota fiscal)`:tipo(f)===2?`Até ${f.avulsoPrazo.ate}`:noLimite(f)?`No limite do teste (${nfmt(diasTeste(f))} de ${LIMITE_TESTE} dias): registrar`:`Em teste · ${nfmt(diasTeste(f))} de ${LIMITE_TESTE} dias`;
   const ult=f=>{const p=S.ponto[f.id]||{};for(let d=dr;d>=1;d--)if(p[d]&&CODES[p[d].c]?.trab)return `${dd(d)}/${ANO}`;return '—'};
-  const fs=R.base.filter(f=>f.vinc==='avulso'||ehContrato(f)).map(f=>({f,o:obraTrabalho(f,dr),t:tipo(f)}))
+  // só quem está trabalhando: trabalhou do dia útil anterior ao dia do relatório em diante (no ponto)
+  const antes=f=>{for(let d=dr-1;d>=1;d--)if(obrigF(f,d))return d;return null};
+  const ultDia=f=>{const p=S.ponto[f.id]||{};for(let d=dr;d>=1;d--)if(p[d]&&CODES[p[d].c]?.trab)return d;return null};
+  const trabalhando=f=>{const a=antes(f);if(a==null)return true;const u=ultDia(f);return u!=null&&u>=a};
+  const todos=R.base.filter(f=>f.vinc==='avulso'||ehContrato(f)),fora=todos.filter(f=>!trabalhando(f));
+  const fs=todos.filter(trabalhando).map(f=>({f,o:obraTrabalho(f,dr),t:tipo(f)}))
     .sort((a,b)=>(OBRAS[a.o]?.nome||'~').localeCompare(OBRAS[b.o]?.nome||'~')||a.t-b.t||a.f.nome.localeCompare(b.f.nome));
   const cont=[1,2,3].map(t=>`${TIPO[t]}: <b>${fs.filter(x=>x.t===t).length}</b>`).join(' · ');
   let corpo='',obraAnt=null;
@@ -1036,7 +1041,7 @@ function relatorioSemRegistro(){
   janelaRelatorio({planilha:{arquivo:`trabalhando sem registro ${dd(dr).replace('/','-')}-${ANO}`,linhas:plan},
     titulo:`Trabalhando sem registro · ${dd(dr)}/${ANO}`,meta:`${fs.length} pessoa(s) · ${cont.replace(/<\/?b>/g,'')}`,logo:EMPRESAS.CONARTE?.logo,
     tabela:`<style>tr.obra td{font-weight:700;background:#f2f2f2}.sub,.hint{color:#555;font-size:9px}</style>${fs.length?`<table><thead><tr><th style="text-align:left">Funcionário</th><th style="text-align:left">Empresa</th><th style="text-align:left">Tipo</th><th style="text-align:left">Situação</th><th>Desde</th><th>Último dia trabalhado</th></tr></thead><tbody>${corpo}</tbody></table>`:'<p>Ninguém trabalhando sem registro.</p>'}`,
-    nota:'Obra = onde a pessoa trabalhou por último no ponto até o dia do relatório (se não trabalhou no mês, a obra de lotação). Avulso sem prazo = em período de teste, até registrar como mensalista ou dispensar. "Desde" = início do teste, do prazo ou do contrato.'});
+    nota:`Só quem trabalhou no dia útil anterior a ${dd(dr)}/${ANO} ou depois. Obra = onde a pessoa trabalhou por último no ponto. Avulso sem prazo = em período de teste, até registrar como mensalista ou dispensar. "Desde" = início do teste, do prazo ou do contrato.${fora.length?`<br><b>Fora da lista</b> (sem registro, mas sem trabalho no ponto desde o dia útil anterior): ${fora.map(f=>{const u=ultDia(f);return `${esc(f.nome)} (${u?'último dia '+dd(u):'não trabalhou no mês'})`}).join('; ')}.`:''}`});
 }
 function imprimirRelatorios(){
   const R=dadosRelatorios(),T=tabelasRelatorios(R),h=t=>`<h2 style="font-size:13px;text-transform:uppercase;margin:14px 0 4px">${t}</h2>`;
