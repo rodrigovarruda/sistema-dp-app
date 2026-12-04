@@ -585,7 +585,9 @@ function diasTeste(f){
   return n;
 }
 // avulso por prazo (f.avulsoPrazo={ate}) trabalha como avulso sem período de teste: não entra no limite de dias
-const emTeste=f=>f.vinc==='avulso'&&!f.avulsoPrazo&&!f.vh.some(x=>x.vinc==='mensalista');
+// registrado num mês seguinte ao aberto (ex.: avulso em novembro, registrado em 02/12): data do registro, senão null
+const regDepois=f=>{const d=lerData(f.admissao||'');return f.vinc==='avulso'&&d&&d>new Date(ANO,MES,NDIAS)?f.admissao:null};
+const emTeste=f=>f.vinc==='avulso'&&!f.avulsoPrazo&&!f.vh.some(x=>x.vinc==='mensalista')&&!regDepois(f);
 // avulso por prazo: não ganha diária; recebe o salário da função por quinzena e os benefícios do acordo, como mensalista
 const porPrazo=f=>f.vinc==='avulso'&&!!f.avulsoPrazo;
 const pagaDiaria=(f,d)=>vincDia(f,d)==='avulso'&&!porPrazo(f);
@@ -606,7 +608,7 @@ const ehContrato=f=>f.vinc==='mensalista'&&!!f.contrato&&+f.contrato.valor>0;
 // "folha" de um funcionário: a importada da contabilidade ou, para o contratado, o valor do contrato (sem gravar)
 function folhaDe(f){const fo=S.folha?.[f.id];if(!ehContrato(f)||!ativoNoMes(f))return fo;const v=+f.contrato.valor,q1=f.contrato.forma==='quinzena'?r2(v/2):0;return {...(fo||{}),q1,q2:r2(v-q1),contrato:true}}
 const vincCurto=f=>ehContrato(f)?'Contratado':f.vh.length>1?f.vh.map(x=>VL[x.vinc]).join(' → '):VL[f.vinc];
-const vincLongo=f=>ehContrato(f)&&f.vh.length<=1?"Contratado (sem carteira)":f.vinc==='avulso'&&f.avulsoPrazo&&f.vh.length<=1?`Avulso por prazo até ${f.avulsoPrazo.ate}`:f.vh.length>1?f.vh.map((x,i)=>`${VL[x.vinc]} ${i?'desde '+dd(x.de):'até '+dd(f.vh[i+1].de-1)}`).join(' → '):VL[f.vinc];
+const vincLongo=f=>regDepois(f)?`${f.vh.length>1?f.vh.map((x,i)=>`${VL[x.vinc]} ${i?'desde '+dd(x.de):'até '+dd(f.vh[i+1].de-1)}`).join(' → '):'Avulso'} até ${dd(NDIAS)} → mensalista desde ${regDepois(f)}`:ehContrato(f)&&f.vh.length<=1?"Contratado (sem carteira)":f.vinc==='avulso'&&f.avulsoPrazo&&f.vh.length<=1?`Avulso por prazo até ${f.avulsoPrazo.ate}`:f.vh.length>1?f.vh.map((x,i)=>`${VL[x.vinc]} ${i?'desde '+dd(x.de):'até '+dd(f.vh[i+1].de-1)}`).join(' → '):VL[f.vinc];
 function historico(f){
   // eventos guardados deste mesmo mês (registro, transferência, adiantamento) já aparecem pelos dados do mês: não repete
   const ev0=(f.eventos||[]).filter(e=>!(['vinc','lot','adi'].includes(e.tipo)&&String(e.data||'').endsWith(`/${MM}/${ANO}`))).map(e=>({...e}));
@@ -2023,7 +2025,7 @@ function renderCad(){
     if(!f){h+=`<div class="empty">Nenhum funcionário no seu escopo.</div>`}
     else{
       const A=acordo(f);
-      h+=`<div class="ficha-top"><h3 class="sub" style="margin:0">${esc(f.nome)}</h3><span style="display:flex;gap:6px;flex-wrap:wrap">${dp&&S.dadosEdit!==f.id?`<button class="btn" data-dadosedit="${f.id}">Corrigir dados</button>`:''}${dp&&!S.vincEdit&&!S.fechF[f.id]&&!f.saida?`<button class="btn primary" data-vincedit="1">${f.vinc==='avulso'?'Registrar como mensalista':'Mudar para avulso'}</button>`:''}${dp&&!f.saida&&S.saidaEdit!==f.id?`<button class="btn" data-saidaedit="${f.id}">Encerrar vínculo</button>`:''}</span></div>
+      h+=`<div class="ficha-top"><h3 class="sub" style="margin:0">${esc(f.nome)}</h3><span style="display:flex;gap:6px;flex-wrap:wrap">${dp&&S.dadosEdit!==f.id?`<button class="btn" data-dadosedit="${f.id}">Corrigir dados</button>`:''}${dp&&!S.vincEdit&&!S.fechF[f.id]&&!f.saida&&!regDepois(f)?`<button class="btn primary" data-vincedit="1">${f.vinc==='avulso'?'Registrar como mensalista':'Mudar para avulso'}</button>`:''}${dp&&!f.saida&&S.saidaEdit!==f.id?`<button class="btn" data-saidaedit="${f.id}">Encerrar vínculo</button>`:''}</span></div>
        ${saidaHTML(f)}
        <dl class="facts facts-grid"><div><dt>Função</dt><dd>${esc(f.funcao)}</dd></div><div><dt>Vínculo</dt><dd>${vincLongo(f)}${temAvulso(f)&&!porPrazo(f)?' · diária de '+brl(f.diaria||DIARIAS[f.funcao]):''}</dd></div>
        <div><dt>Obra atual</dt><dd>${f.lot.map(l=>OBRAS[l.obra].nome+(l.de>1?` (desde ${dd(l.de)})`:'')).join(' → ')}</dd></div><div><dt>CPF</dt><dd class="num">${f.cpf?esc(f.cpf):(S.perfil==='dp'?`<span style="color:var(--bad)">Não cadastrado</span><br><button class="link-btn" data-cpfedit="${f.id}">Cadastrar CPF</button>`:cpfTxt(f))}</dd></div>
