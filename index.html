@@ -587,11 +587,16 @@ function diasTeste(f){
 // avulso por prazo (f.avulsoPrazo={ate}) trabalha como avulso sem período de teste: não entra no limite de dias
 // registrado num mês seguinte ao aberto (ex.: avulso em novembro, registrado em 02/12): data do registro, senão null
 const regDepois=f=>{const d=lerData(f.admissao||'');return f.vinc==='avulso'&&d&&d>new Date(ANO,MES,NDIAS)?f.admissao:null};
-const emTeste=f=>f.vinc==='avulso'&&!f.avulsoPrazo&&!f.vh.some(x=>x.vinc==='mensalista')&&!regDepois(f);
+// avulso por tempo indeterminado (f.avulsoInd): sem período de teste e sem prazo; recebe a diária combinada por dia trabalhado
+// (por quinzena, em espécie e/ou Alelo) e também os benefícios do acordo, com as faltas descontando como no mensalista
+const indet=f=>f.vinc==='avulso'&&!!f.avulsoInd&&!f.avulsoPrazo;
+const emTeste=f=>f.vinc==='avulso'&&!f.avulsoPrazo&&!f.avulsoInd&&!f.vh.some(x=>x.vinc==='mensalista')&&!regDepois(f);
 // avulso por prazo: não ganha diária; recebe o salário da função por quinzena e os benefícios do acordo, como mensalista
 const porPrazo=f=>f.vinc==='avulso'&&!!f.avulsoPrazo;
 const pagaDiaria=(f,d)=>vincDia(f,d)==='avulso'&&!porPrazo(f);
-const comoMens=f=>f.vinc==='mensalista'||porPrazo(f);
+const comoMens=f=>f.vinc==='mensalista'||porPrazo(f)||indet(f);
+// dia pago por diária que fica fora dos benefícios (avulso em teste); o avulso por tempo indeterminado recebe os dois
+const diariaSemBen=(f,d)=>pagaDiaria(f,d)&&!indet(f);
 const noLimite=f=>emTeste(f)&&diasTeste(f)>=LIMITE_TESTE;
 ALL.find(f=>f.id==='c9').adiantQuando='07/08/2026 08:30';ALL.find(f=>f.id==='c9').admissao='07/08/2026';
 {const ADM={c9:'03/08/2026',c1:'15/03/2024',c2:'02/09/2024',c3:'10/01/2025',c4:'03/06/2023',c5:'20/05/2025',c6:'08/11/2024',c7:'03/08/2026',c8:'12/02/2022',e1:'05/04/2025',e2:'14/07/2025',e3:'01/10/2025',i1:'18/08/2024',i2:'09/03/2026'};
@@ -697,7 +702,7 @@ function pendencias(emp=S.empresa){
 // admissão que vale para o mês aberto (antes de uma readmissão, vale a admissão anterior)
 const admDe=f=>{const k=ANO*12+MES;for(const s of f.saidasAnteriores||[]){const rd=lerData(s.readmitidoEm||'');if(rd&&k<mesK(rd)&&s.admAnterior)return s.admAnterior}return f.adm};
 const admDia=f=>{const m=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(admDe(f)||'');if(!m)return 1;const k=+m[3]*12+(+m[2]-1),c=ANO*12+MES;return k<c?1:k>c?99:+m[1]};
-const exigeDia=(f,d)=>obrigF(f,d)&&d>=admDia(f)&&!pagaDiaria(f,d)&&!(saidaDia(f)&&d>saidaDia(f));
+const exigeDia=(f,d)=>obrigF(f,d)&&d>=admDia(f)&&!diariaSemBen(f,d)&&!(saidaDia(f)&&d>saidaDia(f));
 // Férias, perícia e suspensão programadas: período de datas (pode passar de um mês para o outro).
 // Preenche os dias vazios do mês aberto (dias corridos, com fins de semana e feriados); o restante entra quando o mês seguinte for aberto.
 const AG_COD=['FE','AT','PE','SU']; // contam em dias corridos (com fins de semana e feriados)
@@ -768,7 +773,7 @@ function calc0(f){
   const p=S.ponto[f.id],A=acordo(f);
   // dias trabalhados como avulso são pagos por diária e não entram nos benefícios
   // soUteis: só dias úteis (seg. a sex., fora feriados); sábado/domingo/feriado trabalhado não compensa falta
-  const eleg=(k,soUteis)=>{let n=0;for(const d in p)if((!soUteis||obrig(+d))&&!pagaDiaria(f,+d)&&ELEG[k].includes(p[d].c))n+=CODES[p[d].c].peso;return n};
+  const eleg=(k,soUteis)=>{let n=0;for(const d in p)if((!soUteis||obrig(+d))&&!diariaSemBen(f,+d)&&ELEG[k].includes(p[d].c))n+=CODES[p[d].c].peso;return n};
   // faltas do mês corrente sobre dias obrigatórios (desconta na alimentação/passagens adiantadas)
   // meio dia (M): desconta meio dia da ajuda de custo e da alimentação, mas NÃO do café nem das passagens
   // (ele vai e volta da obra do mesmo jeito)
@@ -984,7 +989,7 @@ function tabelasRelatorios(R){
     ${R.prog.map(({f,a})=>`<tr><td style="text-align:left;white-space:normal"><b>${esc(f.nome)}</b><br><span class="hint sub">${empresaDe(f)}</span></td><td style="text-align:left"><span class="code c-${a.c}" style="padding:1px 6px;border-radius:4px">${a.c}</span> ${CODES[a.c].l}</td><td style="text-align:left">${esc(a.de)}</td><td style="text-align:left">${esc(a.ate)}</td><td style="text-align:left;white-space:normal">${esc(a.obs||'')}</td></tr>`).join('')}</tbody></table>`
     :'<p class="hint">Nenhum período programado daqui para a frente.</p>';
   // avulsos do mês: situação do período de teste e diárias por quinzena (paga = quinzena fechada; aberta = previsto)
-  const avSit=f=>f.saida?saidaTxt(f):f.vinc==='avulso'&&f.avulsoPrazo?`Avulso por prazo até ${f.avulsoPrazo.ate} (sem período de teste)`:f.vinc==='mensalista'?`Registrado como mensalista em ${admissaoTxt(f)}`:noLimite(f)?`No limite do teste (${nfmt(diasTeste(f))} dias): registrar`:`Em teste · ${nfmt(diasTeste(f))} de ${LIMITE_TESTE} dias`;
+  const avSit=f=>f.saida?saidaTxt(f):indet(f)?`Avulso por tempo indeterminado · diária + benefícios do acordo`:f.vinc==='avulso'&&f.avulsoPrazo?`Avulso por prazo até ${f.avulsoPrazo.ate} (sem período de teste)`:f.vinc==='mensalista'?`Registrado como mensalista em ${admissaoTxt(f)}`:noLimite(f)?`No limite do teste (${nfmt(diasTeste(f))} dias): registrar`:`Em teste · ${nfmt(diasTeste(f))} de ${LIMITE_TESTE} dias`;
   const avQ=(f,q)=>{const x=S.qf[q]?.[f.id],v=x||valorQ(f,q);return {n:v.n,valor:v.valor,desc:+v.desc||0,pago:!!x,quando:x?.quando}};
   const qTd=x=>`<td style="white-space:normal">${x.n||x.valor?`${nfmt(x.n)} dia(s) · ${brl(x.valor)}${x.desc?`<br><span class="hint sub">já descontado adiant. ${brl(x.desc)}</span>`:''}<br><span class="hint sub">${x.pago?'paga em '+esc(x.quando.split(' ')[0]):'aberta (previsto)'}</span>`:'—'}</td>`;
   const avL=R.avulsos.map(f=>({f,q1:avQ(f,1),q2:avQ(f,2)}));
@@ -1024,8 +1029,8 @@ function renderRelatorios(){
 // avulsos por prazo e contratados sem carteira (nota fiscal). Situação no dia de referência dos relatórios.
 function relatorioSemRegistro(){
   const R=dadosRelatorios(),dr=R.dr;
-  const tipo=f=>ehContrato(f)?3:f.avulsoPrazo?2:1,TIPO={1:'Avulso sem prazo',2:'Avulso por prazo',3:'Contratado (sem carteira)'};
-  const sit=f=>tipo(f)===3?`Contrato de ${brl(+f.contrato.valor)}/mês (nota fiscal)`:tipo(f)===2?`Até ${f.avulsoPrazo.ate}`:noLimite(f)?`No limite do teste (${nfmt(diasTeste(f))} de ${LIMITE_TESTE} dias): registrar`:`Em teste · ${nfmt(diasTeste(f))} de ${LIMITE_TESTE} dias`;
+  const tipo=f=>ehContrato(f)?3:f.avulsoPrazo?2:indet(f)?4:1,TIPO={1:'Avulso sem prazo',4:'Avulso por tempo indeterminado',2:'Avulso por prazo',3:'Contratado (sem carteira)'};
+  const sit=f=>tipo(f)===4?`Diária de ${brl(f.diaria||DIARIAS[f.funcao]||0)} + benefícios do acordo`:tipo(f)===3?`Contrato de ${brl(+f.contrato.valor)}/mês (nota fiscal)`:tipo(f)===2?`Até ${f.avulsoPrazo.ate}`:noLimite(f)?`No limite do teste (${nfmt(diasTeste(f))} de ${LIMITE_TESTE} dias): registrar`:`Em teste · ${nfmt(diasTeste(f))} de ${LIMITE_TESTE} dias`;
   const ult=f=>{const p=S.ponto[f.id]||{};for(let d=dr;d>=1;d--)if(p[d]&&CODES[p[d].c]?.trab)return `${dd(d)}/${ANO}`;return '—'};
   // só quem está trabalhando: trabalhou do dia útil anterior ao dia do relatório em diante (no ponto)
   const antes=f=>{for(let d=dr-1;d>=1;d--)if(obrigF(f,d))return d;return null};
@@ -1034,7 +1039,7 @@ function relatorioSemRegistro(){
   const todos=R.base.filter(f=>f.vinc==='avulso'||ehContrato(f)),fora=todos.filter(f=>!trabalhando(f));
   const fs=todos.filter(trabalhando).map(f=>({f,o:obraTrabalho(f,dr),t:tipo(f)}))
     .sort((a,b)=>(OBRAS[a.o]?.nome||'~').localeCompare(OBRAS[b.o]?.nome||'~')||a.t-b.t||a.f.nome.localeCompare(b.f.nome));
-  const cont=[1,2,3].map(t=>`${TIPO[t]}: <b>${fs.filter(x=>x.t===t).length}</b>`).join(' · ');
+  const cont=[1,4,2,3].map(t=>`${TIPO[t]}: <b>${fs.filter(x=>x.t===t).length}</b>`).join(' · ');
   let corpo='',obraAnt=null;
   for(const x of fs){if(x.o!==obraAnt){obraAnt=x.o;const n=fs.filter(y=>y.o===x.o).length;corpo+=`<tr class="obra"><td colspan="6">${esc(OBRAS[x.o]?.nome||'Sem obra')} <span class="hint">(${OBRAS[x.o]?.empresa||'—'} · ${n} pessoa(s))</span></td></tr>`}
     corpo+=`<tr><td style="text-align:left"><b>${esc(x.f.nome)}</b><br><span class="sub">${esc(x.f.funcao)}${x.f.cpf?' · '+esc(x.f.cpf):''}</span></td><td style="text-align:left">${empresaDe(x.f)}</td><td style="text-align:left">${TIPO[x.t]}</td>
@@ -2062,8 +2067,13 @@ function renderCad(){
          return `<div class="${al?(s.dias<0?'teste-alerta':'teste-info'):'teste-info'}" id="exameFicha" style="${al?'':'background:var(--surface-2);border-color:var(--line)'}"><b>Exame periódico: ${s.dias<0?`venceu em ${fmtData(s.venc)} (há ${-s.dias} dia(s))`:`próximo em ${fmtData(s.venc)}${al?` (faltam ${s.dias} dia(s))`:''}`}</b><span>Base: ${esc(s.base)}. De ano em ano; lance <b>EP</b> (ou <b>EF</b>, se for de mudança de função) no ponto no dia do exame.</span>
            ${dp?(S.exameEdit===f.id?`<form id="exameForm" class="cad-form" style="margin:6px 0 0"><div class="field"><label for="exUlt">Último exame (periódico ou de mudança de função) em</label><input type="text" id="exUlt" name="ult" data-date="1" inputmode="numeric" value="${esc(f.ultExame||'')}" placeholder="DD/MM/AAAA (vazio = não informado)"></div><div id="formErr" class="err"></div><div class="actions"><button class="btn primary" type="submit">Salvar</button><button class="btn" type="button" data-exameedit="">Cancelar</button></div></form>`
              :`<span><button class="btn" data-exameedit="${f.id}">Informar data do último exame (periódico ou de mudança de função)</button></span>`):''}</div>`})()}
-       ${f.vinc==='avulso'&&!f.saida&&(dp||f.avulsoPrazo)?`<div class="teste-info" id="prazoFicha">${f.avulsoPrazo?`<b>Avulso por prazo até ${esc(f.avulsoPrazo.ate)}</b><span>Sem período de teste. Não recebe diária: recebe o salário (${pctTxt(f)} na 1ª quinzena e o restante na 2ª) e os benefícios do acordo, como mensalista. No fim do prazo, registre como mensalista ou dispense.</span>`:`<span>Se ele vai ficar como avulso por um tempo combinado (ex.: 6 meses), sem período de teste, marque aqui.</span>`}
-         ${dp&&S.prazoEdit!==f.id?`<span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" data-prazoedit="${f.id}">${f.avulsoPrazo?'Mudar o prazo':'Avulso por prazo'}</button>${f.avulsoPrazo?`<button class="btn" data-prazotirar="${f.id}">Tirar o prazo (volta ao período de teste)</button>`:''}</span>`:''}
+       ${f.vinc==='avulso'&&!f.saida&&(dp||f.avulsoPrazo||f.avulsoInd)?`<div class="teste-info" id="prazoFicha">${indet(f)?`<b>Avulso por tempo indeterminado · diária de ${brl(f.diaria||DIARIAS[f.funcao])}</b><span>Sem período de teste e sem prazo. Recebe a diária combinada por dia trabalhado (por quinzena; ao fechar, escolha quanto vai no Alelo e o resto sai em espécie) e os benefícios do acordo abaixo, como mensalista (faltas descontam).</span>
+          ${dp&&S.indEdit!==f.id?`<span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" data-indedit="${f.id}">Mudar a diária</button><button class="btn" data-indtirar="${f.id}">Tirar (volta ao período de teste)</button></span>`:''}`:f.avulsoPrazo?`<b>Avulso por prazo até ${esc(f.avulsoPrazo.ate)}</b><span>Sem período de teste. Não recebe diária: recebe o salário (${pctTxt(f)} na 1ª quinzena e o restante na 2ª) e os benefícios do acordo, como mensalista. No fim do prazo, registre como mensalista ou dispense.</span>`:`<span>Se ele vai ficar como avulso por um tempo combinado (ex.: 6 meses), sem período de teste, marque aqui.</span>`}
+         ${dp&&S.indEdit===f.id?`<form id="indForm" class="cad-form" style="margin:6px 0 0"><div class="form-grid"><div class="field"><label for="indDia">Diária combinada (R$)</label><input type="text" id="indDia" name="diaria" inputmode="decimal" value="${nfmt2(f.diaria||DIARIAS[f.funcao]||0)}"></div>
+           <div class="field"><label for="indMot">Motivo (obrigatório)</label><input type="text" id="indMot" name="motivo" placeholder="Ex.: combinado com a diretoria"></div></div>
+           <p class="hint" style="margin:0">Os benefícios (café, passagens, ajuda de custo, alimentação…) são os do acordo: depois de salvar, use "Alterar acordo".</p>
+           <div id="formErr" class="err"></div><div class="actions"><button class="btn primary" type="submit">Salvar</button><button class="btn" type="button" data-indedit="">Cancelar</button></div></form>`:''}
+         ${dp&&S.prazoEdit!==f.id&&!indet(f)?`<span style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn" data-prazoedit="${f.id}">${f.avulsoPrazo?'Mudar o prazo':'Avulso por prazo'}</button>${f.avulsoPrazo||S.indEdit===f.id?'':`<button class="btn" data-indedit="${f.id}">Avulso por tempo indeterminado (diária + benefícios)</button>`}${f.avulsoPrazo?`<button class="btn" data-prazotirar="${f.id}">Tirar o prazo (volta ao período de teste)</button>`:''}</span>`:''}
          ${dp&&S.prazoEdit===f.id?`<form id="prazoForm" class="cad-form" style="margin:6px 0 0"><div class="field"><label for="pAte">Avulso por prazo, sem período de teste, até:</label><input type="text" id="pAte" name="ate" data-date="1" inputmode="numeric" value="${esc(f.avulsoPrazo?.ate||maisMeses(f.adm,6))}" placeholder="DD/MM/AAAA"></div><div id="formErr" class="err"></div><div class="actions"><button class="btn primary" type="submit">Salvar prazo</button><button class="btn" type="button" data-prazoedit="">Cancelar</button></div></form>`:''}</div>`:''}
        ${recibosFicha(f)}
        ${porPrazo(f)?`<h3 class="sub">Pagamento do avulso por prazo</h3>
@@ -2081,8 +2091,10 @@ function renderCad(){
        <p class="hint">Pelos dias corridos do mês: no mês de início, salário ÷ dias do mês × dias desde o início. Cada falta (F ou SU) desconta salário ÷ dias do mês. Benefícios: os do acordo abaixo, como mensalista.</p>${adavHTML(f,dp)}`:''}
        ${f.vinc==='avulso'&&!porPrazo(f)?`<h3 class="sub">Pagamento do avulso</h3>
        <div class="ac-cards"><div class="ac-card"><span class="hint">Diária de ${esc(f.funcao)}</span><b class="num">${brl(f.diaria||DIARIAS[f.funcao])}</b><span class="hint">por dia de serviço</span></div>
-       <div class="ac-card off"><span class="hint">Passagem e alimentação</span><b>Incluídas na diária</b></div></div>
-       <p class="hint">O valor vem da tabela de diárias por função. O preço de cada diária fica guardado, mesmo que a tabela mude depois.</p>${adavHTML(f,dp)}`:`<div class="ficha-top" style="margin-top:14px"><h3 class="sub" style="margin:0">Acordo vigente em ${MES_NOME}</h3>${dp&&!S.cadEdit?`<button class="btn primary" data-cadedit="1">Alterar acordo</button>`:''}</div><p class="hint" style="margin:0 0 8px">Vale a partir de ${compLabel(A.desde)} · ${esc(A.motivo)}</p>
+       ${indet(f)?`<div class="ac-card"><span class="hint">Benefícios</span><b>Os do acordo</b><span class="hint">como mensalista</span></div>`:`<div class="ac-card off"><span class="hint">Passagem e alimentação</span><b>Incluídas na diária</b></div>`}</div>
+       <p class="hint">${indet(f)?'Diária combinada na ficha (botão "Mudar a diária" acima).':'O valor vem da tabela de diárias por função. O preço de cada diária fica guardado, mesmo que a tabela mude depois.'}</p>${adavHTML(f,dp)}
+       ${indet(f)?`<div class="ficha-top" style="margin-top:14px"><h3 class="sub" style="margin:0">Acordo vigente em ${MES_NOME}</h3>${dp&&!S.cadEdit?`<button class="btn primary" data-cadedit="1">Alterar acordo</button>`:''}</div><p class="hint" style="margin:0 0 8px">Vale a partir de ${compLabel(A.desde)} · ${esc(A.motivo)}</p>
+       <div class="ac-cards">${acordoResumo(A)}</div>`:''}`:`<div class="ficha-top" style="margin-top:14px"><h3 class="sub" style="margin:0">Acordo vigente em ${MES_NOME}</h3>${dp&&!S.cadEdit?`<button class="btn primary" data-cadedit="1">Alterar acordo</button>`:''}</div><p class="hint" style="margin:0 0 8px">Vale a partir de ${compLabel(A.desde)} · ${esc(A.motivo)}</p>
        <div class="ac-cards">${acordoResumo(A)}</div>`}`;
       if(dp&&S.vincEdit){
         const novo=f.vinc==='avulso'?'mensalista':'avulso';
@@ -2504,6 +2516,16 @@ $('#view').addEventListener('submit',e=>{
     darAdav(f,valor,data);S.adavEdit=null;render();
     modalRecibos(`Adiantamento para despesas · ${esc(f.nome)}`,`Pago em ${esc(data)}. Será descontado das diárias de serviço avulso.`,reciboHTML(f,'adiantAv',{versao:1}));
     return toast(`Adiantamento de ${brl(f.adiantAv.valor)} lançado para ${f.nome}. Será descontado das próximas diárias.`);
+  }
+  if(fm.id==='indForm'){
+    const f=byId(S.cadSel),v=parseBRL(fm.diaria.value),motivo=fm.motivo.value.trim();
+    if(!f||f.vinc!=='avulso')return;
+    if(!(v>0))return err('Informe o valor da diária combinada (ex.: 150,00).');
+    if(motivo.length<4)return err('Escreva o motivo.');
+    const era=indet(f),antes=f.diaria||DIARIAS[f.funcao];
+    f.avulsoInd={desde:f.avulsoInd?.desde||new Date().toLocaleDateString('pt-BR'),quem:'DP'};f.diaria=v;
+    registrar(`Avulso por tempo indeterminado · ${f.nome}`,era?`Diária ${brl(antes)}`:'Período de teste',`Diária ${brl(v)} + benefícios do acordo (sem período de teste)`,motivo);
+    S.indEdit=null;render();return toast(era?`Diária de ${f.nome}: ${brl(v)}.`:`${f.nome}: avulso por tempo indeterminado, diária de ${brl(v)}. Agora cadastre os benefícios em "Alterar acordo".`);
   }
   if(fm.id==='prazoForm'){
     const f=byId(S.cadSel),ate=fm.ate.value.trim(),d=lerData(ate);
@@ -2947,13 +2969,13 @@ const alPartes=x=>{if(!x)return {alim:0,livre:0};if('aleloAlim' in x||'aleloLivr
 const aleloQIn=(q,id)=>{const g=t=>{const el=document.getElementById(`qal-${q}-${id}-${t}`);return el&&el.value.trim()?parseBRL(el.value):0};return {alim:g('alim'),livre:g('livre')}};
 function aleloQErro(q,ids){for(const id of ids){const a=aleloQIn(q,id),f=byId(id),v=valorQ(f,q).valor;if(!(a.alim>=0)||!(a.livre>=0))return `Valor do Alelo inválido para ${f.nome}.`;if(a.alim+a.livre>v+.001)return `O Alelo de ${f.nome} (${brl(r2(a.alim+a.livre))}) passa do valor a pagar (${brl(v)}).`}return ''}
 // sugerido ao fechar: o que foi usado da última vez em cada cartão; quem recebe tudo no cartão (f.pagaAlelo) tem o restante no Saldo Livre
-function aleloSug(f,q,v){if(!porPrazo(f))return {alim:0,livre:0};let u=f.aleloUlt?.[q];if(typeof u==='number')u=aleloTipo(f)==='alim'?{alim:u}:{livre:u};u=u||{};
+function aleloSug(f,q,v){if(!porPrazo(f)&&!indet(f))return {alim:0,livre:0};let u=f.aleloUlt?.[q];if(typeof u==='number')u=aleloTipo(f)==='alim'?{alim:u}:{livre:u};u=u||{};
   const alim=r2(Math.min(+u.alim||0,v.valor)),livre=f.pagaAlelo?r2(v.valor-alim):r2(Math.min(+u.livre||0,v.valor-alim));return {alim,livre}}
-const aleloCampo=(f,q,v)=>{if(!porPrazo(f)||S.qf[q]?.[f.id]||S.perfil!=='dp')return '';const s=aleloSug(f,q,v),inp=t=>`<label class="ac-chk" style="font-weight:500;white-space:nowrap">${ALELO_NOME[t]} R$ <input type="text" inputmode="decimal" id="qal-${q}-${f.id}-${t}" value="${s[t]?nfmt2(s[t]):''}" placeholder="0,00" style="width:90px"></label>`;
+const aleloCampo=(f,q,v)=>{if((!porPrazo(f)&&!indet(f))||S.qf[q]?.[f.id]||S.perfil!=='dp')return '';const s=aleloSug(f,q,v),inp=t=>`<label class="ac-chk" style="font-weight:500;white-space:nowrap">${ALELO_NOME[t]} R$ <input type="text" inputmode="decimal" id="qal-${q}-${f.id}-${t}" value="${s[t]?nfmt2(s[t]):''}" placeholder="0,00" style="width:90px"></label>`;
   return `<span style="display:inline-flex;flex-direction:column;align-items:flex-end;gap:2px">${inp('alim')}${inp('livre')}<span class="hint">o resto sai em espécie</span></span>`};
 const formaQ=x=>{if(!x)return '';const p=alPartes(x),al=p.alim+p.livre;if(!al)return '';return [p.alim?`Alelo Alimentação ${brl(p.alim)}`:'',p.livre?`Alelo Saldo Livre ${brl(p.livre)}`:'',x.valor-al>.004?`espécie ${brl(r2(x.valor-al))}`:''].filter(Boolean).join(' · ')};
 function gravarQ(q,id,qd){
-  const f=byId(id),v=valorQ(f,q),k=q+':'+id,pi=porPrazo(f)?aleloQIn(q,id):{alim:0,livre:0},aA=r2(Math.min(pi.alim,v.valor)),aL=r2(Math.min(pi.livre,v.valor-aA)),al=r2(aA+aL);
+  const f=byId(id),v=valorQ(f,q),k=q+':'+id,pi=porPrazo(f)||indet(f)?aleloQIn(q,id):{alim:0,livre:0},aA=r2(Math.min(pi.alim,v.valor)),aL=r2(Math.min(pi.livre,v.valor-aA)),al=r2(aA+aL);
   S.qver[k]=(S.qver[k]||0)+1;S.qf[q][id]={...v,alelo:al,aleloAlim:aA,aleloLivre:aL,quando:qd,versao:S.qver[k]};
   if(porPrazo(f))f.aleloUlt={...(f.aleloUlt||{}),[q]:{alim:aA,livre:aL}};
   if(v.desc&&f.adiantAv){const a=f.adiantAv;a.desc=(a.desc||[]).filter(x=>!(x.comp===COMP&&x.q===q));a.desc.push({comp:COMP,q,valor:v.desc})}
@@ -3369,6 +3391,11 @@ $('#view').addEventListener('click',e=>{
     if(!confirm(`Cancelar o adiantamento de ${brl(f.adiantAv.valor)} de ${f.nome}?\n\nUse só se foi lançado por engano (o dinheiro não foi entregue).`))return;
     registrar(`Adiantamento para despesas · ${f.nome}`,`${brl(f.adiantAv.valor)} pago em ${f.adiantAv.data}`,'Cancelado','Lançado por engano');
     const ant=f.adiantAvAnteriores?.pop();if(ant)f.adiantAv=ant;else delete f.adiantAv;render();return toast('Adiantamento cancelado.')}
+  const ie=e.target.closest('[data-indedit]');
+  if(ie){S.indEdit=ie.dataset.indedit||null;render();if(S.indEdit)$('#indForm')?.scrollIntoView({block:'center'});return}
+  const it=e.target.closest('[data-indtirar]');
+  if(it){const f=byId(it.dataset.indtirar);if(!f||!f.avulsoInd)return;if(!confirm(`Tirar ${f.nome} do avulso por tempo indeterminado? Ele volta ao período de teste (limite de ${LIMITE_TESTE} dias, só diária, sem benefícios).`))return;
+    delete f.avulsoInd;registrar(`Avulso por tempo indeterminado · ${f.nome}`,'Diária + benefícios','Período de teste','Retirado');render();return toast(`${f.nome} voltou ao período de teste.`)}
   const pz=e.target.closest('[data-prazoedit]');
   if(pz){S.prazoEdit=pz.dataset.prazoedit||null;render();if(S.prazoEdit)$('#prazoForm')?.scrollIntoView({block:'center'});return}
   const pt=e.target.closest('[data-prazotirar]');
