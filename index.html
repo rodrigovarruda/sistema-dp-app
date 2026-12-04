@@ -608,7 +608,8 @@ function folhaDe(f){const fo=S.folha?.[f.id];if(!ehContrato(f)||!ativoNoMes(f))r
 const vincCurto=f=>ehContrato(f)?'Contratado':f.vh.length>1?f.vh.map(x=>VL[x.vinc]).join(' → '):VL[f.vinc];
 const vincLongo=f=>ehContrato(f)&&f.vh.length<=1?"Contratado (sem carteira)":f.vinc==='avulso'&&f.avulsoPrazo&&f.vh.length<=1?`Avulso por prazo até ${f.avulsoPrazo.ate}`:f.vh.length>1?f.vh.map((x,i)=>`${VL[x.vinc]} ${i?'desde '+dd(x.de):'até '+dd(f.vh[i+1].de-1)}`).join(' → '):VL[f.vinc];
 function historico(f){
-  const ev0=(f.eventos||[]).map(e=>({...e}));
+  // eventos guardados deste mesmo mês (registro, transferência, adiantamento) já aparecem pelos dados do mês: não repete
+  const ev0=(f.eventos||[]).filter(e=>!(['vinc','lot','adi'].includes(e.tipo)&&String(e.data||'').endsWith(`/${MM}/${ANO}`))).map(e=>({...e}));
   const ev=[{data:f.adm,txt:`${f.contrat.vinc==='avulso'?'Início do período de teste na':'Admitido na'} <b>${esc(f.contrat.empresa)}</b> como ${esc(f.contrat.funcao)} (${f.contrat.vinc==='avulso'?'avulso':'mensalista'}), contratado para a obra <b>${esc(OBRAS[f.contrat.obra].nome)}</b>`}];
   if(f.lot[0].obra!==f.contrat.obra)ev.push({data:`antes de ${MM}/${ANO}`,txt:`Lotação passou para <b>${esc(OBRAS[f.lot[0].obra].nome)}</b>`});
   f.lot.slice(1).forEach(l=>ev.push({de:l.de,data:`${dd(l.de)}/${ANO}`,txt:`Transferido para <b>${esc(OBRAS[l.obra].nome)}</b>`}));
@@ -618,7 +619,7 @@ function historico(f){
     ev.push({de:x.de,data:`${dd(x.de)}/${ANO}`,txt:(x.vinc==='mensalista'?'<b>Admissão</b>: registrado como mensalista (fim do período de teste)':`Passou a trabalhar como <b>avulso</b>${porPrazo(f)&&i===f.vh.length-1?' por prazo':''}`)
       +(dpH&&!ed?` <button class="link-btn" data-vhedit="${f.id}:${i}">Corrigir data</button>`:'')
       +(dpH&&ed?(()=>{const ant=f.vh[i-1].de,prox=f.vh[i+1]?.de||NDIAS+1;
-        return `<form id="vhForm" class="cad-form" data-f="${f.id}" data-i="${i}" style="margin:6px 0 0"><div class="form-grid"><div class="field"><label for="vhDe">Dia certo da mudança</label><select id="vhDe" name="de">${Array.from({length:NDIAS},(_,k)=>k+1).filter(d=>d>ant&&d<prox).map(d=>`<option value="${d}" ${d===x.de?'selected':''}>${dd(d)}/${ANO} (${WD_LONG[dow(d)]})</option>`).join('')}</select></div>
+        return `<form id="vhForm" class="cad-form" data-f="${f.id}" data-i="${i}" style="margin:6px 0 0"><div class="form-grid"><div class="field"><label for="vhDe">Dia certo da mudança</label><select id="vhDe" name="de">${Array.from({length:NDIAS},(_,k)=>k+1).filter(d=>d>ant&&d<prox).map(d=>`<option value="${d}" ${d===x.de?'selected':''}>${dd(d)}/${ANO} (${WD_LONG[dow(d)]})</option>`).join('')}${x.vinc==='mensalista'&&i===f.vh.length-1?`<option value="0">Não foi registrado em ${MES_NOME} (desfazer o registro)</option>`:''}</select></div>
           <div class="field"><label for="vhMot">Motivo (obrigatório)</label><input type="text" id="vhMot" name="motivo" placeholder="Ex.: data lançada errada"></div></div>
           <div id="formErr" class="err"></div><div class="actions"><button class="btn primary" type="submit">Salvar data</button><button class="btn" type="button" data-vhedit="">Cancelar</button></div></form>`})():'')})});
   ev.sort((a,b)=>(a.de??0)-(b.de??0));
@@ -2438,6 +2439,24 @@ $('#view').addEventListener('submit',e=>{
     const de=+fm.de.value,motivo=fm.motivo.value.trim(),antes=x.de;
     if(motivo.length<4)return err('Escreva o motivo da correção.');
     if(de===antes){S.vhEdit=null;return render()}
+    // registro lançado no mês errado (ex.: Geraldo, registrado em 02/11 por engano; o certo foi 02/12): o mês volta a avulso
+    if(de===0){
+      if(S.fechF[f.id])return err(`O mês de ${f.nome} já foi fechado. Reabra o fechamento antes de desfazer o registro.`);
+      f.vh.splice(i,1);f.vinc=f.vh[f.vh.length-1].vinc;f.adiantQuando=null;
+      if(f.cestaReg?.comp===COMP)f.cestaReg=null;
+      const dt=`${dd(antes)}/${ANO}`;
+      f.eventos=(f.eventos||[]).filter(e=>!((e.tipo==='vinc'||e.tipo==='adi')&&e.data===dt));
+      // acordo do registro deste mês: volta a ser o do período de teste (sem benefícios)
+      f.acordos=f.acordos.filter(a=>!(a.desde===COMP&&a.motivo==='Acordo do registro'));
+      if(!f.acordos.some(a=>a.desde<=COMP))f.acordos.unshift({desde:COMP,ben:{},tarifa:null,pg:{},motivo:'Período de teste (registro desfeito)',quem:'DP'});
+      // admissão: a do registro certo, se já lançado num mês seguinte
+      if(f.admissao===dt){f.admissao=null;
+        for(const k of Object.keys(S.comps||{}).filter(k=>k>COMP).sort()){const vh=S.comps[k].emp?.[f.id]?.vh||[],m=vh.find(x=>x.vinc==='mensalista'&&x.de>1)||(vh[0]?.vinc==='mensalista'?vh[0]:null);
+          if(m){f.admissao=`${String(m.de).padStart(2,'0')}/${k.slice(5)}/${k.slice(0,4)}`;break}}
+        if(!f.admissao)delete f.admissao}
+      registrar(`Vínculo · ${f.nome}`,`Mensalista desde ${dt}`,`Registro desfeito: avulso em todo ${MES_NOME}`,motivo);
+      S.vhEdit=null;render();return toast(`Registro de ${MES_NOME} desfeito: ${f.nome} fica como avulso neste mês. As diárias foram recalculadas.`);
+    }
     // quinzenas afetadas (entre a data antiga e a nova) não podem estar fechadas, nem o mês do funcionário
     const qs=[...new Set([qDe(Math.min(de,antes)),qDe(Math.max(de,antes)-1)])];
     const fechadas=qs.filter(q=>S.qf[q]?.[f.id]);
