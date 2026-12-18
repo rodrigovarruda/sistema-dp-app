@@ -1811,11 +1811,70 @@ function painelStatus(){
 }
 function cellHTML(f,d){
   const r=S.ponto[f.id][d],can=podeEditar(f,d),we=folgaF(f,d);
-  const pend=!r&&exigeDia(f,d)&&d<=ateOntem();
+  const pc=pontoConfDe(f,d),pend=!r&&(exigeDia(f,d)&&d<=ateOntem()||!!pc);
   const unl=r&&CODES[r.c].trab&&r.o&&!resolve(r.o);
-  const title=`${f.nome} · ${WD_LONG[dow(d)]} ${dd(d)} · ${r?CODES[r.c].l+(r.o?' · '+r.o:'')+(r.obs?' · '+r.obs:''):'Não informado'}${can?'':' · sem permissão para editar'}`;
-  return `<td class="${we?'we':''}"><button class="cell ${r?'c-'+r.c:''} ${corDia(r)} ${pend?'pend':''} ${r&&r.obs?'has-obs':''}" data-f="${f.id}" data-d="${d}" ${can?'':'disabled'} title="${esc(title)}" aria-label="${esc(title)}">${r?(CODES[r.c].trab&&!EXAME_TRAB.includes(r.c)?esc(S.planNomes?rotulo(r):rotuloCurto(r)):CODES[r.c].s):(pend?'·':'')}${unl?'<span class="dot"></span>':''}</button></td>`;
+  const title=`${f.nome} · ${WD_LONG[dow(d)]} ${dd(d)} · ${r?CODES[r.c].l+(r.o?' · '+r.o:'')+(r.obs?' · '+r.obs:''):'Não informado'+(pc?' · '+pc:'')}${can?'':' · sem permissão para editar'}`;
+  return `<td class="${we?'we':''}"><button class="cell ${r?'c-'+r.c:''} ${corDia(r)} ${pend?'pend':''} ${r&&r.obs?'has-obs':''}" data-f="${f.id}" data-d="${d}" ${can?'':'disabled'} title="${esc(title)}" aria-label="${esc(title)}">${r?(CODES[r.c].trab&&!EXAME_TRAB.includes(r.c)?esc(S.planNomes?rotulo(r):rotuloCurto(r)):CODES[r.c].s):(pc?'?':pend?'·':'')}${unl?'<span class="dot"></span>':''}</button></td>`;
 }
+// ---------- Ponto do app (arquivo "Marcações" baixado por dia, .csv): 4 batidas = dia na obra; 2 = meio dia;
+// 1 ou 3 = não lança, fica uma observação para lançar à mão; sem batida = em branco. Só preenche dias vazios.
+// O funcionário é achado pela matrícula do app (guardada em f.matPonto) ou pelo nome; a obra é o Departamento do app.
+function lerCsvPonto(txt){
+  const ls=txt.replace(/^﻿/,'').split(/\r?\n/).filter(l=>l.trim());if(!ls.length)return [];
+  const sep=ls[0].split(';').length>=ls[0].split(',').length?';':',',cab=ls[0].split(sep).map(norm),ix=n=>cab.indexOf(n);
+  const iN=ix('nome'),iM=ix('matricula'),iF=ix('filial'),iD=ix('departamento'),iDt=ix('data da marcacao');
+  const iH=cab.map((c,i)=>/^hora da marcacao/.test(c)?i:-1).filter(i=>i>=0);
+  if(iN<0||iDt<0||!iH.length)throw new Error('não é a lista de marcações do app de ponto (faltam as colunas Nome, Data da Marcação e Hora da Marcação)');
+  return ls.slice(1).map(l=>{const x=l.split(sep).map(s=>s.replace(/^"|"$/g,'').trim());
+    return {nome:x[iN]||'',mat:iM>=0?x[iM]||'':'',filial:iF>=0?x[iF]||'':'',dep:iD>=0?x[iD]||'':'',data:x[iDt]||'',horas:iH.map(i=>x[i]||'').filter(h=>/^\d{1,2}:\d{2}/.test(h))}})
+    .filter(r=>r.nome&&lerData(r.data))}
+const funcDoPonto=r=>{if(r.mat){const m=ALL.find(f=>f.matPonto===r.mat);if(m)return m}
+  const n=norm(r.nome),c=ALL.filter(f=>norm(f.nome)===n);return c.length===1?c[0]:null};
+function pontoImpPrep(){
+  const itens=[],c={P:0,M:0,conf:0,ja:0,bloq:0,sem:0,outro:0,semFunc:0},deps=new Map();
+  for(const r of S.pontoImp.linhas){const dt=lerData(r.data),f=funcDoPonto(r),n=r.horas.length,x={r,f,n,data:r.data};itens.push(x);
+    if(!f){x.st='semFunc';c.semFunc++;continue}
+    if(dt.getFullYear()!==ANO||dt.getMonth()!==MES){x.st='outro';c.outro++;continue}
+    const d=x.d=dt.getDate();
+    if(S.ponto[f.id]?.[d]){x.st='ja';c.ja++;continue}
+    if(!podeEditar(f,d)){x.st='bloq';c.bloq++;continue}
+    if(!n){x.st='sem';c.sem++;continue}
+    if(n===1||n===3){x.st='conf';c.conf++;x.txt=`${n} batida${n>1?'s':''} no app de ponto (${r.horas.join(', ')}): lançar à mão`;continue}
+    x.st=n>=4?'P':'M';c[x.st]++;
+    const k=r.dep?resolve(r.dep):lotacao(f,d);
+    if(r.dep&&!k)deps.set(r.dep,(deps.get(r.dep)||0)+1);
+    x.obra=k?OBRAS[k].nome:r.dep}
+  return {itens,c,deps}}
+function pontoImpHTML(){
+  const P=pontoImpPrep(),c=P.c,datas=[...new Set(S.pontoImp.linhas.map(r=>r.data))].sort((a,b)=>lerData(a)-lerData(b));
+  const sf=[...new Map(P.itens.filter(x=>x.st==='semFunc').map(x=>[x.r.mat||x.r.nome,x.r])).values()];
+  const opF=ALL.filter(f=>ativoNoMes(f)).sort((a,b)=>a.nome.localeCompare(b.nome)).map(f=>`<option value="${f.id}">${esc(f.nome)} · ${empresaDe(f)}</option>`).join('');
+  const lista=(st,tit)=>{const xs=P.itens.filter(x=>x.st===st);return xs.length?`<details style="margin-top:6px"><summary>${tit} (${xs.length})</summary><p class="hint" style="margin:4px 0 0">${xs.map(x=>`${esc(x.f?.nome||x.r.nome)} · ${esc(x.data.slice(0,5))}${x.txt?' · '+esc(x.r.horas.join(', ')):''}`).join('<br>')}</p></details>`:''};
+  return `<div style="padding:10px 14px 0"><div class="lemb" style="display:block"><b>Ponto do app · ${datas.map(esc).join(', ')}</b> <span class="hint">· ${S.pontoImp.linhas.length} linha(s) no arquivo</span>
+    <p style="margin:6px 0 0">Vai lançar <b>${c.P}</b> dia(s) completo(s) (4 batidas) e <b>${c.M}</b> meio(s) dia(s) (2 batidas).${c.conf?` <b>${c.conf}</b> com 1 ou 3 batidas ficam em branco, com uma observação para lançar à mão.`:''}</p>
+    <p class="hint" style="margin:4px 0 0">${[c.ja&&`${c.ja} dia(s) já preenchido(s) na planilha: ficam como estão`,c.sem&&`${c.sem} sem batida: ficam em branco`,c.bloq&&`${c.bloq} em mês ou quinzena já fechada: não mexe`,c.outro&&`${c.outro} de outro mês: troque a competência no topo e importe de novo`].filter(Boolean).join(' · ')}</p>
+    ${P.deps.size?`<p style="margin:8px 0 0"><b>Departamentos do app sem obra vinculada</b> <span class="hint">(escolha a obra uma vez; o sistema guarda para os próximos dias. Se não escolher, o dia entra com o nome do departamento e pode ser vinculado depois na aba Fechamento)</span></p>
+      ${[...P.deps].map(([t,n])=>`<div class="link-row"><code>${esc(t)}</code><span class="hint">${n} dia(s) →</span><select data-vinc="${esc(norm(t))}" aria-label="Obra para ${esc(t)}"><option value="">Escolher obra…</option>${Object.entries(OBRAS).sort((a,b)=>a[1].nome.localeCompare(b[1].nome)).map(([k,o])=>`<option value="${k}">${esc(o.nome)} · ${o.empresa}</option>`).join('')}</select></div>`).join('')}`:''}
+    ${sf.length?`<p style="margin:8px 0 0"><b>No app, mas não encontrados no sistema (${sf.length})</b> <span class="hint">(nome diferente ou não cadastrado; escolha quem é, e o sistema guarda a matrícula do app para os próximos dias)</span></p>
+      ${sf.map(r=>`<div class="link-row"><code>${esc(r.nome)}</code><span class="hint">mat. ${esc(r.mat||'—')}${r.dep?' · '+esc(r.dep):''} →</span>${r.mat?`<select data-pmat="${esc(r.mat)}" aria-label="Funcionário do sistema para ${esc(r.nome)}"><option value="">Escolher funcionário…</option>${opF}</select>`:''}</div>`).join('')}`:''}
+    ${lista('conf','Para lançar à mão (1 ou 3 batidas)')}${lista('M','Meio dia (2 batidas)')}${lista('sem','Sem batida')}
+    <div class="actions" style="margin:10px 0 0"><button class="btn primary" data-pontook="1" ${c.P+c.M+c.conf?'':'disabled'}>Lançar na planilha</button><button class="btn" data-pontocancel="1">Cancelar</button></div></div></div>`}
+function pontoImpAplicar(){
+  const P=pontoImpPrep(),c=P.c,datas=[...new Set(S.pontoImp.linhas.map(r=>r.data.slice(0,5)))].join(', ');
+  for(const x of P.itens){if(!x.f)continue;
+    if(x.r.mat&&!x.f.matPonto&&!ALL.some(g=>g.matPonto===x.r.mat))x.f.matPonto=x.r.mat;
+    if(x.st==='P'||x.st==='M')(S.ponto[x.f.id]=S.ponto[x.f.id]||{})[x.d]={c:x.st,o:x.obra};
+    if(x.st==='conf')(x.f.pontoConf=x.f.pontoConf||{})[x.data]=x.txt}
+  registrar(`Planilha · ${MES_NOME}`,'—',`Importado do app de ponto (${datas}): ${c.P} dia(s) completo(s), ${c.M} meio(s) dia(s), ${c.conf} para lançar à mão`,'Importação do app de ponto');
+  S.pontoImp=null;render();toast(`Ponto lançado: ${c.P} dia(s) completo(s) e ${c.M} meio(s) dia(s).${c.conf?` ${c.conf} para lançar à mão (marcados com ? na planilha).`:''}`)}
+// observação do app de ponto (1 ou 3 batidas) num dia ainda vazio
+const pontoConfDe=(f,d)=>!S.ponto[f.id]?.[d]&&f.pontoConf?.[fmtData(new Date(ANO,MES,d))]||'';
+function pontoConfHTML(fs){
+  const xs=[];for(const f of fs)for(const [k,t] of Object.entries(f.pontoConf||{})){const dt=lerData(k);
+    if(dt&&dt.getFullYear()===ANO&&dt.getMonth()===MES&&!S.ponto[f.id]?.[dt.getDate()])xs.push({f,k,t,d:dt.getDate()})}
+  if(!xs.length)return '';xs.sort((a,b)=>a.d-b.d||a.f.nome.localeCompare(b.f.nome));
+  return `<div style="padding:10px 14px 0"><div class="lemb" style="display:block"><b>Ponto do app para lançar à mão (${xs.length})</b> <span class="hint">· dias com 1 ou 3 batidas; clique no dia para lançar (a observação some quando o dia é preenchido)</span>
+    ${xs.map(x=>`<div class="link-row"><button class="link-btn" data-f="${x.f.id}" data-d="${x.d}"><b>${esc(x.f.nome)}</b> · ${esc(x.k.slice(0,5))}</button><span class="hint">${esc(x.t)}</span><button class="btn" data-pcdel="${x.f.id}|${esc(x.k)}">Dispensar</button></div>`).join('')}</div></div>`}
 function renderPlanilha(){
   // filtro por obra: lotados nela no fim do mês ou com algum dia trabalhado nela no mês
   if(S.planObra&&!OBRAS[S.planObra])S.planObra='';
@@ -1823,8 +1882,8 @@ function renderPlanilha(){
   // com obra escolhida, mostra quem está nela em qualquer empresa do grupo
   const fs=S.planObra?ALL.filter(f=>ativoNoMes(f)&&(S.perfil==='dp'||f.lot.some(l=>l.obra==='ipe'))&&naObra(f)):visiveis();
   const filtroObra=`<label class="ac-chk" style="font-weight:600">Obra <select id="planObra" aria-label="Mostrar só os funcionários da obra"><option value="">Todas</option>${Object.entries(OBRAS).sort((a,b)=>a[1].nome.localeCompare(b[1].nome)).map(([k,o])=>`<option value="${k}" ${k===S.planObra?'selected':''}>${esc(o.nome)} · ${o.empresa}</option>`).join('')}</select></label>`;
-  let h=`<section class="panel"><div class="panel-head"><h2>Planilha do mês · ${S.planObra?esc(OBRAS[S.planObra].nome):nomeEmp()} · ${MES_NOME}</h2><span class="hint">Clique num dia para lançar ou corrigir. A mesma informação aparece no calendário individual.</span>${filtroObra}${S.perfil==='dp'&&(TODAS()||!['aguardando','fechado'].includes(S.status[S.empresa]))?'<button class="btn" data-xfds="1">Marcar X nos fins de semana vazios</button>':''}<button class="btn" data-plannomes="1">${S.planNomes?'Ver o mês inteiro':'Ver nomes completos das obras'}</button><button class="btn" data-faltasabrir="1">Relatório por período</button>${S.perfil==='dp'?`<button class="btn" data-calabrir="1">Feriados e compensações do mês</button>`:''}</div>
-    ${S.faltasForm?faltasFormHTML():''}${S.calForm&&S.perfil==='dp'?calFormHTML():''}`;
+  let h=`<section class="panel"><div class="panel-head"><h2>Planilha do mês · ${S.planObra?esc(OBRAS[S.planObra].nome):nomeEmp()} · ${MES_NOME}</h2><span class="hint">Clique num dia para lançar ou corrigir. A mesma informação aparece no calendário individual.</span>${filtroObra}${S.perfil==='dp'&&(TODAS()||!['aguardando','fechado'].includes(S.status[S.empresa]))?'<button class="btn" data-xfds="1">Marcar X nos fins de semana vazios</button>':''}${S.perfil==='dp'?'<button class="btn primary" data-pontoimp="1" title="Arquivo de marcações baixado do app de ponto (.csv), um ou mais dias">Importar ponto do app</button><input type="file" id="pontoFile" accept=".csv,text/csv" multiple hidden data-pontofile="1">':''}<button class="btn" data-plannomes="1">${S.planNomes?'Ver o mês inteiro':'Ver nomes completos das obras'}</button><button class="btn" data-faltasabrir="1">Relatório por período</button>${S.perfil==='dp'?`<button class="btn" data-calabrir="1">Feriados e compensações do mês</button>`:''}</div>
+    ${S.faltasForm?faltasFormHTML():''}${S.calForm&&S.perfil==='dp'?calFormHTML():''}${S.pontoImp&&S.perfil==='dp'?pontoImpHTML():''}${pontoConfHTML(fs)}`;
   if(!fs.length){$('#view').innerHTML=h+`<div class="empty">${S.planObra?'Nenhum funcionário lotado ou com dia trabalhado nesta obra no mês.':'Nenhum funcionário no seu escopo.'}</div></section>`;return}
   h+=`<div class="scroller plan-scroll" id="planScroll"><table class="grid${S.planNomes?'':' compacta'}"><thead><tr><th class="name">Funcionário</th>`;
   // dias só de uma cidade (ex.: 24/12 só em Natal): marcados com * e a cidade no título; a célula de cada funcionário segue a cidade dele
@@ -3583,6 +3642,10 @@ $('#view').addEventListener('click',e=>{
   if(e.target.closest('[data-faltasabrir]')){S.faltasForm=!S.faltasForm;return render()}
   if(e.target.closest('[data-faltasfechar]')){S.faltasForm=false;return render()}
   if(e.target.closest('[data-plannomes]')){S.planNomes=!S.planNomes;return render()}
+  if(e.target.closest('[data-pontoimp]')){$('#pontoFile').value='';return $('#pontoFile').click()}
+  if(e.target.closest('[data-pontocancel]')){S.pontoImp=null;return render()}
+  if(e.target.closest('[data-pontook]'))return pontoImpAplicar();
+  {const b=e.target.closest('[data-pcdel]');if(b){const [id,k]=b.dataset.pcdel.split('|'),f=byId(id);if(f?.pontoConf){delete f.pontoConf[k];if(!Object.keys(f.pontoConf).length)delete f.pontoConf}return render()}}
   if(e.target.closest('[data-xfds]')){
     let n=0;
     for(const f of visiveis())for(let d=1;d<=NDIAS;d++)if(!obrigF(f,d)&&!S.ponto[f.id][d]&&podeEditar(f,d)){S.ponto[f.id][d]={c:'X',o:''};n++}
@@ -3653,6 +3716,15 @@ $('#view').addEventListener('change',e=>{
     registrar(`Salário pago · ${byId(id).nome} · ${q==='q1'?'1ª':'2ª'} quinzena de ${MES_NOME}`,brl(antes),brl(v||0),'Valor líquido informado');
     const ins=[...document.querySelectorAll('.folha-in')],prox=ins[ins.indexOf(e.target)+1]?.dataset.folha;
     render();if(prox)document.querySelector('[data-folha="'+prox+'"]')?.focus();return toast('Valor salvo.')}
+  // ponto do app: um ou mais arquivos .csv de marcações (UTF-8 do app, ou Windows-1252 se foi salvo de novo no Excel)
+  if(e.target.matches('[data-pontofile]')&&e.target.files.length){const fls=[...e.target.files];
+    (async()=>{try{const linhas=[];
+      for(const fl of fls){if(!/\.csv$/i.test(fl.name))throw new Error(`${fl.name} não é .csv (baixe do app o arquivo .csv, sem abrir e salvar no Excel)`);
+        const buf=await fl.arrayBuffer();let t;try{t=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(x){t=new TextDecoder('windows-1252').decode(buf)}
+        linhas.push(...lerCsvPonto(t))}
+      if(!linhas.length)return toast('Nenhuma marcação encontrada no arquivo.');
+      S.pontoImp={linhas};S.tab='planilha';render()}catch(er){toast('Não foi possível ler o arquivo: '+er.message)}})();return}
+  if(e.target.matches('[data-pmat]')){const f=byId(e.target.value);if(f){ALL.forEach(g=>{if(g.matPonto===e.target.dataset.pmat)delete g.matPonto});f.matPonto=e.target.dataset.pmat;render()}return}
   // PDFs da folha: lidos aqui mesmo (pdf.js); o .json gerado pelas ferramentas continua aceito
   if(e.target.matches('[data-salfile],[data-impfile]')&&[...e.target.files].some(x=>/\.pdf$/i.test(x.name))){
     const sal=e.target.matches('[data-salfile]'),fs=[...e.target.files].filter(x=>/\.pdf$/i.test(x.name));
