@@ -875,8 +875,8 @@ function renderSalarios(){
   const fs=visiveis().filter(f=>f.vh.some(x=>x.vinc==='mensalista')).sort((a,b)=>a.nome.localeCompare(b.nome,'pt-BR')),dp=S.perfil==='dp';
   S.folha=S.folha||{};let t1=0,t2=0;
   const emps=TODAS()?Object.keys(FUNC):[S.empresa];
-  let h=`<section class="panel"><div class="panel-head"><h2>Salários pagos · ${nomeEmp()} · ${MES_NOME}</h2><span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="hint">Digite o valor líquido que saiu da conta da empresa para cada mensalista, ou importe da folha da contabilidade. Os valores entram no custo por obra.</span>${dp?'<button class="btn primary" data-salimp="1">Importar da folha</button><input type="file" id="salFile" accept=".json,application/json" hidden data-salfile="1">':''}</span></div>
-    ${S.salImpRes&&S.salImpRes.comp===COMP?`<div style="padding:10px 14px 0"><div class="lemb"><span><b>Importado da folha de ${compLabel(S.salImpRes.comp)}:</b> ${S.salImpRes.n} funcionário(s) · 1ª quinzena ${brl(S.salImpRes.q1)}${S.salImpRes.q2==null?" (só o adiantamento; a 2ª quinzena entra com a folha do mês)":` · 2ª quinzena ${brl(S.salImpRes.q2)}`}${S.salImpRes.fora.length?`<br><span class="hint" style="color:var(--bad)">Na folha, mas não cadastrados no sistema (${S.salImpRes.fora.length}): ${S.salImpRes.fora.map(esc).join(', ')}. Cadastre-os (aba Funcionários → Importar da folha) e importe os salários de novo.</span>`:''}${S.salImpRes.semPag?.length?`<br><span class="hint">Demitidos sem nada a receber no mês, não precisam ser cadastrados (${S.salImpRes.semPag.length}): ${S.salImpRes.semPag.map(esc).join(', ')}</span>`:''}</span><button class="btn" data-salimpok="1">Ok</button></div></div>`:''}
+  let h=`<section class="panel"><div class="panel-head"><h2>Salários pagos · ${nomeEmp()} · ${MES_NOME}</h2><span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="hint">Digite o valor líquido que saiu da conta da empresa para cada mensalista, ou importe da folha da contabilidade (escolha os PDFs que o contador mandou, das empresas todas de uma vez). Os valores entram no custo por obra.</span>${dp?'<button class="btn primary" data-salimp="1">Importar da folha (PDF)</button><input type="file" id="salFile" accept=".pdf,application/pdf,.json,application/json" multiple hidden data-salfile="1">':''}</span></div>
+    ${S.salImpRes&&S.salImpRes.comp===COMP?`<div style="padding:10px 14px 0"><div class="lemb"><span><b>Importado da folha de ${compLabel(S.salImpRes.comp)}:</b> ${S.salImpRes.n} funcionário(s) · 1ª quinzena ${brl(S.salImpRes.q1)}${S.salImpRes.q2==null?" (só o adiantamento; a 2ª quinzena entra com a folha do mês)":` · 2ª quinzena ${brl(S.salImpRes.q2)}`}${S.salImpRes.fora.length?`<br><span class="hint" style="color:var(--bad)">Na folha, mas não cadastrados no sistema (${S.salImpRes.fora.length}): ${S.salImpRes.fora.map(esc).join(', ')}. Cadastre-os (aba Funcionários → Importar da folha) e importe os salários de novo.</span>`:''}${S.salImpRes.semPag?.length?`<br><span class="hint">Demitidos sem nada a receber no mês, não precisam ser cadastrados (${S.salImpRes.semPag.length}): ${S.salImpRes.semPag.map(esc).join(', ')}</span>`:''}${S.salImpRes.avisos?.length?`<br><span class="hint" style="color:var(--bad)"><b>Confira na folha (${S.salImpRes.avisos.length}):</b><br>${S.salImpRes.avisos.map(esc).join('<br>')}</span>`:''}</span><button class="btn" data-salimpok="1">Ok</button></div></div>`:''}
     <div style="padding:0 14px 6px"><h3 class="sub">Datas de pagamento por conta</h3><p class="hint" style="margin:0 0 8px">Quem recebe pela mesma conta é pago no mesmo dia: informe a data uma vez por conta e quinzena. As contas de cada empresa ficam na aba Empresas.</p>
     <div class="scroller"><table class="ben folha"><thead><tr><th>Conta</th><th>1ª quinzena · paga em</th><th>2ª quinzena · paga em</th></tr></thead><tbody>
     ${emps.flatMap(e=>{
@@ -1085,6 +1085,118 @@ function cadastrarDemitido(x,comp){
   return f;
 }
 // Importa os salários pagos (1ª quinzena = adiantamento, 2ª = líquido) do arquivo gerado a partir do PDF da folha; casa pelo CPF
+// ---------- Leitura dos PDFs da folha da contabilidade no próprio sistema (mesmas regras de ferramentas/ler-salarios.js e ler-funcionarios.js) ----------
+// pdf.js lê o texto de cada página; as palavras são postas em linhas e colunas como o "pdftotext -layout" faz
+const PDFJS_V='4.10.38',PDFJS_URL=`https://cdn.jsdelivr.net/npm/pdfjs-dist@${PDFJS_V}/build/`;
+let _pdfjs=null;
+async function carregarPdfjs(){
+  if(_pdfjs)return _pdfjs;
+  const m=await import(PDFJS_URL+'pdf.min.mjs');m.GlobalWorkerOptions.workerSrc=PDFJS_URL+'pdf.worker.min.mjs';return _pdfjs=m}
+async function pdfTexto(lib,data){
+  const doc=await lib.getDocument({data,isEvalSupported:false}).promise,pags=[];
+  for(let p=1;p<=doc.numPages;p++){const tc=await(await doc.getPage(p)).getTextContent(),linhas=[];
+    for(const it of tc.items){if(!it.str||!it.str.trim())continue;const y=it.transform[5],x=it.transform[4];
+      let l=linhas.find(z=>Math.abs(z.y-y)<1.5);if(!l)linhas.push(l={y,its:[]});l.its.push({x,w:it.width,s:it.str,cw:Math.abs(it.transform[0])*.555||3.86})}
+    linhas.sort((a,b)=>b.y-a.y);
+    for(const l of linhas){l.its.sort((a,b)=>a.x-b.x);let t='',fim=null;
+      for(const it of l.its){const col=Math.round(it.x/3.86);
+        if(fim!=null){const gap=it.x-fim;if(gap>it.cw*1.5)t=t.padEnd(Math.max(col,t.length+2));else if(gap>it.cw*.3)t+=' '}
+        else t=t.padEnd(col);
+        t+=it.s;fim=it.x+it.w}
+      pags.push(t.replace(/\s+$/,''))}
+    pags.push('')}
+  await doc.destroy();return pags.join('\n')}
+const EMP_PDF={cieng:'CIENG',conarte:'CONARTE',engevac:'ENGEVAC'};
+function empDoPdf(nome,txt){return EMP_PDF[nome.split(/[_\s-]/)[0].toLowerCase()]||Object.values(EMP_PDF).find(e=>new RegExp('Empresa:\\s*'+e+'\\b','i').test(txt))||null}
+const numF=s=>s?+s.replace(/\./g,'').replace(',','.'):0;
+// Salários: 1ª quinzena = adiantamento + troco − parte do empréstimo; 2ª = proventos − descontos + pensão
+function salariosDosTextos(arqs){
+  const itens=[],avisos=[],tipos=new Set();let comp=null;
+  function descontosDe(b0){
+    const b=b0.split(/\nND:/)[0],rot=[],vals=[];
+    // os valores começam na linha seguinte à do cargo (a do C.B.O)
+    const ls=b.split('\n'),ic=ls.findIndex(l=>/C\.B\.O/.test(l));
+    for(const l of ls.slice(ic>=0?ic+1:4)){
+      const re=/(?:\b\d{2,4}\s+)?([A-Z][A-Z0-9 .%#\-\/\x80-\xff]{3,}?)(?=\s{2,}|\s*$)/g;let m;
+      while((m=re.exec(l))){const r=m[1].trim();if(m.index>=60&&!/^(C\.B\.O.*|D|P)$/.test(r))rot.push(r)}
+      const rv=/([\d.]+,\d{2})\s+D\b/g;while((m=rv.exec(l)))vals.push(numF(m[1]))}
+    const tot=numF((/Descontos:\s*([\d.]+,\d{2})/.exec(b0)||[])[1]),sm=Math.round(vals.reduce((a,x)=>a+x,0)*100)/100;
+    if(rot.length!==vals.length||Math.abs(sm-tot)>.02)return null;
+    return rot.map((r,i)=>({r,v:vals[i]}))}
+  const soma=(ds,re)=>Math.round(ds.filter(x=>re.test(x.r)).reduce((s,x)=>s+x.v,0)*100)/100;
+  const RE_ADI=/DESC\.ADIANT\.SALARIAL|ADIANTAMENTO COMPENSA..O|BOLSA AUXILIO DESCONTO ADIANTAMENTO/,RE_TROCO=/DESCONTO TROCO ADTO/,RE_PEN=/PENSAO ALIMENTICIA/;
+  for(const {nome:arq,txt} of arqs){
+    const emp=empDoPdf(arq,txt);if(!emp){avisos.push('empresa não reconhecida: '+arq);continue}
+    const m=/Compet.ncia:\s*(\d{2})\/(\d{4})/.exec(txt);if(m){const c=m[2]+'-'+m[1];if(comp&&comp!==c)avisos.push(`competências diferentes: ${compLabel(comp)} e ${compLabel(c)}`);comp=c}
+    const soAdi=/C.lculo:\s*Adiantamento/.test(txt);tipos.add(soAdi?'adiantamento':'folha');
+    for(const b of txt.split(/(?=Empr\.:\s+\d+ )/).slice(1)){
+      const cpf=(/CPF:\s*([\d.\-]{14})/.exec(b)||[])[1];if(!cpf)continue;
+      const nome=((/Empr\.:\s+\d+\s+(.+?)\s{2,}/.exec(b)||[])[1]||'').replace(/(EXTRATO MENSAL|Situa.+)$/,'').trim();
+      const sit=(/Situa..o:\s*([A-Za-z\xc0-\xff]+)/.exec(b)||[])[1]||'',admissao=(/Adm:\s*(\d{2}\/\d{2}\/\d{4})/.exec(b.slice(0,900))||[])[1]||'';
+      const pd=/Proventos:\s*([\d.]+,\d{2})\s+Descontos:\s*([\d.]+,\d{2})/.exec(b);
+      if(soAdi){
+        if(!pd){avisos.push(`${emp} ${nome}: proventos/descontos não encontrados no adiantamento`);continue}
+        const q1=Math.round((numF(pd[1])-numF(pd[2]))*100)/100,dA=numF(pd[2]),soEmp=dA>0&&/PROVISAO DESC\. EMP/.test(b.split(/\nND:/)[0]);
+        if(dA>0&&!soEmp)avisos.push(`${emp} ${nome}: adiantamento com desconto de ${pd[2]} que não é empréstimo (1ª quinzena = ${brl(q1)}); confira`);
+        itens.push({empresa:emp,cpf,nome,q1,q2:null,emprestimo:soEmp?dA:0,situacao:sit,admissao});continue}
+      const demitido=/Demitido/i.test(sit),demissao=(/DEMITIDO EM (\d{2}\/\d{2}\/\d{4})/.exec(b)||[])[1]||'';
+      const cargo=((/\n(?:Cargo:)?\s+\d+\s+([A-Z\xc0-\xdf][A-Z0-9 ().\/\-\xc0-\xdf]+?)\s{2,}(?:CC: \d+\s+)?C\.B\.O/.exec(b.slice(0,900)))||[])[1]||'';
+      const corpo=b.split(/\nND:/)[0],ds=descontosDe(b);
+      const adiR=numF((/(?:DESC\.ADIANT\.SALARIAL|ADIANTAMENTO COMPENSA..O|BOLSA AUXILIO DESCONTO ADIANTAMENTO)[ \t]+([\d.]+,\d{2})/.exec(corpo)||[])[1]);
+      const trocoR=numF((/DESCONTO TROCO ADTO\. SAL\.[ \t]+([\d.]+,\d{2})/.exec(corpo)||[])[1]);
+      const bolsa=/BOLSA AUXILIO DESCONTO ADIANTAMENTO/.test(corpo);
+      const adi=bolsa?adiR:ds?soma(ds,RE_ADI):adiR,troco=ds?soma(ds,RE_TROCO):trocoR;
+      const salB=numF((/Sal.rio:\s*([\d.]+,\d{2})/.exec(b)||[])[1]),admMes=(/Adm:\s*\d{2}\/(\d{2}\/\d{4})/.exec(b)||[])[1];
+      if(/ADIANT/.test(corpo)&&salB&&adi<salB*.3&&admMes!==(comp||'').split('-').reverse().join('/')&&!/FERIAS/.test(corpo))
+        avisos.push(`${emp} ${nome}: 1ª quinzena lida como ${brl(adi+troco)}, abaixo do esperado para salário ${brl(salB)}; confira na folha e corrija aqui na aba Salários`);
+      if(!pd){avisos.push(`${emp} ${nome}: proventos/descontos não encontrados`);continue}
+      const liq=Math.round((numF(pd[1])-numF(pd[2]))*100)/100;
+      if(liq<0)avisos.push(`${emp} ${nome}: líquido negativo (${brl(liq)})`);
+      const temPen=RE_PEN.test(corpo),pen=ds?soma(ds,RE_PEN):0;
+      if(temPen&&!ds)avisos.push(`${emp} ${nome}: tem pensão alimentícia, mas o valor não foi identificado; some à mão na 2ª quinzena`);
+      const q1base=Math.round((adi+troco)*100)/100;let empr=0;
+      const ie=corpo.indexOf('ESTORNO DESC PROV EMPRESTIMO');
+      if(ie>=0){const cand=new Set();
+        for(const l of corpo.slice(ie,ie+600).split('\n').slice(0,3)){const left=l.slice(0,75);
+          for(const mm of left.matchAll(/\b[A-Z]*\d[A-Z\d.]*[A-Z][A-Z\d.]*,\d{2}\b/g)){const dg=mm[0].replace(/[A-Z]/g,'');if(/^[\d.]+,\d{2}$/.test(dg))cand.add(numF(dg))}
+          for(const mm of left.matchAll(/([\d.]+,\d{2})\s+P\b/g))cand.add(numF(mm[1]))}
+        const bom=[...cand].filter(c=>c>0&&c<q1base&&Math.abs((q1base-c)-Math.round(q1base-c))<.005);
+        if(bom.length===1)empr=bom[0];
+        else avisos.push(`${emp} ${nome}: tem empréstimo descontado no adiantamento, mas o valor não foi identificado; confira a 1ª quinzena na folha e corrija aqui na aba Salários`)}
+      itens.push({empresa:emp,cpf,nome,q1:Math.round((q1base-empr)*100)/100,q2:Math.round((liq+pen)*100)/100,liquido:liq,pensao:pen,emprestimo:empr,situacao:sit,
+        cargo:cargo.trim(),admissao,...(demitido?{demissao}:{})})}}
+  if(tipos.size>1)throw new Error('os PDFs misturam adiantamento (1ª quinzena) e folha do mês. Importe um tipo de cada vez');
+  if(!comp)throw new Error('a competência (mês/ano) não foi encontrada nos PDFs');
+  return {tipo:'sistemaDP.salarios',comp,...(tipos.has('adiantamento')?{parcial:'q1'}:{}),itens,avisos}}
+// Funcionários (aba Funcionários → Importar da folha): todos que não foram demitidos, com nome, CPF, admissão, cargo e salário
+const MAPA_CARGO={'SERVENTE DE OBRAS':'Servente','PEDREIRO':'Pedreiro','CARPINTEIRO':'Carpinteiro','ARMADOR':'Armador','AUXILIAR DE PEDREIRO':'Aux. de pedreiro','AUX PEDREIRO':'Aux. de pedreiro',
+  'AUXILIAR DE CARPINTEIRO':'Aux. de carpinteiro','AUXILIAR DE ARMADOR':'Aux. de armador','MOTORISTA DE CAMINHÃO':'Motorista','AUX ESCRITORIO':'Aux. de escritório','CONTRA MESTRE':'Contramestre',
+  'COORDENADOR(A) DE OBRAS':'Coordenador(a) de obras','ANALISTA DE RECURSOS HUMANOS':'Analista de RH','OPERADOR RETROESCAVADEIRA':'Operador de retroescavadeira','AUXILIAR DE ALMOXARIFE':'Aux. de almoxarife','AUXILIAR DE ELETRICISTA':'Aux. de eletricista'};
+function funcionariosDosTextos(arqs){
+  const SIT={Trabalhando:'Trabalhando','Doença':'Afastado (doença)',Aposent:'Aposentado'};
+  const titulo=s=>s.toLowerCase().replace(/^./,c=>c.toUpperCase()).replace(/\b(ii|iii|iv|v)$/,m=>m.toUpperCase());
+  const funcionarios=[],avisos=[];let comp=null;
+  for(const {nome:arq,txt} of arqs){
+    const emp=empDoPdf(arq,txt);if(!emp){avisos.push('empresa não reconhecida: '+arq);continue}
+    if(/C.lculo:\s*Adiantamento/.test(txt))throw new Error('estes PDFs são do adiantamento; para cadastrar funcionários use os PDFs da folha do mês');
+    const m=/Compet.ncia:\s*(\d{2})\/(\d{4})/.exec(txt);if(m)comp=m[2]+'-'+m[1];
+    for(const b of txt.split(/(?=Empr\.:\s+\d+ )/).slice(1)){
+      const fim=b.search(/\nND:/),cab=b.slice(0,fim>0?fim:600);
+      const cpf=(/CPF:\s*([\d.\-]{14})/.exec(cab)||[])[1]||'';if(!cpf)continue;
+      const sit=(/Situa..o:\s*([A-Za-z\xc0-\xff]+)/.exec(cab)||[])[1]||(/Trabalhando|Demitido|Doen.a|Aposent/.exec(cab)||[])[0]||'';
+      if(/Demitido/i.test(sit))continue;
+      const nome=((/Empr\.:\s+\d+\s+(.+?)\s{2,}/.exec(b)||[])[1]||'').replace(/(EXTRATO MENSAL|Situa.+)$/,'').trim();
+      if(/[a-z]/.test(nome))avisos.push(`${emp}: o nome "${nome}" (CPF ${cpf}) saiu embaralhado do PDF; corrija no cadastro depois de importar`);
+      const cg=/\n(?:Cargo:)?\s+\d+\s+([A-Z\xc0-\xdf][A-Z0-9 ().\/\-\xc0-\xdf]+?)\s{2,}(?:CC: \d+\s+)?C\.B\.O/.exec(cab)||/^\s+\d+\s+([A-Z][A-Z0-9 ().\/\-\xc0-\xdf]+?)\s{2,}/.exec(cab.split(/Cargo:/)[1]||'');
+      const cargo=cg?cg[1].trim():'';
+      funcionarios.push({empresa:emp,nome,cpf,adm:(/Adm:\s*(\d{2}\/\d{2}\/\d{4})/.exec(cab)||[])[1]||'',cargo,
+        funcao:MAPA_CARGO[cargo]||titulo(cargo||'Não informada'),salario:numF((/Sal.rio:\s*([\d.]+,\d{2})/.exec(cab)||[])[1]),situacao:SIT[sit.replace(/[^\w\xc0-\xff]/g,'')]||SIT[sit]||sit})}}
+  if(!comp)throw new Error('a competência (mês/ano) não foi encontrada nos PDFs');
+  return {tipo:'sistemaDP.folha',comp,funcionarios,avisos}}
+async function lerPdfsFolha(files){
+  const lib=await carregarPdfjs(),arqs=[];
+  for(const f of files)arqs.push({nome:f.name,txt:await pdfTexto(lib,new Uint8Array(await f.arrayBuffer()))});
+  return arqs}
 function importarSalarios(d){
   if(d?.tipo!=='sistemaDP.salarios'||!Array.isArray(d.itens))throw new Error('o arquivo não é de salários da folha');
   if(d.comp!==COMP)return toast(`Esta folha é de ${compLabel(d.comp)}. Troque a competência no topo para ${compLabel(d.comp)} e importe de novo.`);
@@ -1107,7 +1219,7 @@ function importarSalarios(d){
   for(const {f,x} of ok)S.folha[f.id]=soQ1?{...(S.folha[f.id]||{}),q1:+x.q1||0,emprestimo:+x.emprestimo||0}:{...(S.folha[f.id]||{}),q1:+x.q1||0,q2:+x.q2||0,pensao:+x.pensao||0,emprestimo:+x.emprestimo||0};
   const t=k=>Math.round(ok.reduce((s,y)=>s+(+y.x[k]||0),0)*100)/100;
   registrar(`Salários · ${MES_NOME}`,'—',soQ1?`Importada a 1ª quinzena (adiantamento): ${ok.length} funcionário(s) · ${brl(t('q1'))}`:`Importados da folha: ${ok.length} funcionário(s) · 1ª quinzena ${brl(t('q1'))} · 2ª quinzena ${brl(t('q2'))}`,'Importação da folha da contabilidade');
-  S.salImpRes={comp:d.comp,n:ok.length,q1:t("q1"),q2:soQ1?null:t("q2"),fora,semPag};render();
+  S.salImpRes={comp:d.comp,n:ok.length,q1:t("q1"),q2:soQ1?null:t("q2"),fora,semPag,avisos:d.avisos||[]};render();
   toast(soQ1?`1ª quinzena de ${ok.length} funcionário(s) importada. A 2ª entra com a folha do mês.`:`Salários de ${ok.length} funcionário(s) importados. O custo por obra já usa os valores reais.`);
 }
 // ---------- Pagamentos do mês por forma (para conferir com os boletos do Alelo e do NatalCard e com o dinheiro sacado) ----------
@@ -2000,7 +2112,7 @@ function renderCad(){
   if(!['novo','importar','lembretes'].includes(S.cadSel)&&!fs.find(f=>f.id===S.cadSel))S.cadSel=fs[0]?.id;
   const nLemb=lembAbertos(visiveis()).length;
   let h=`<section class="panel"><div class="panel-head"><h2>Funcionários · ${nomeEmp()}</h2><span class="hint">${dp?'O acordo de cada funcionário define o que ele recebe e quanto.':'Somente o DP cadastra funcionários e altera acordos.'}</span></div><div class="cad"><div class="cad-list">
-    ${dp?`<button class="btn primary" data-cadnovo="1">+ Cadastrar funcionário</button><button class="btn" data-impfolha="1">Importar da folha</button>${nLemb?`<button class="btn" data-cad="lembretes">Lembretes (${nLemb})</button>`:''}<input type="file" id="impFile" accept=".json,application/json" hidden data-impfile="1">`:''}
+    ${dp?`<button class="btn primary" data-cadnovo="1">+ Cadastrar funcionário</button><button class="btn" data-impfolha="1" title="Escolha os PDFs da folha que o contador mandou">Importar da folha (PDF)</button>${nLemb?`<button class="btn" data-cad="lembretes">Lembretes (${nLemb})</button>`:''}<input type="file" id="impFile" accept=".pdf,application/pdf,.json,application/json" multiple hidden data-impfile="1">`:''}
     ${deslig.length?`<button class="btn${S.verDeslig?' primary':''}" data-verdeslig="1">${S.verDeslig?'← Voltar para os ativos':`Ver desligados (${deslig.length})`}</button>`:''}
     ${S.verDeslig?`<p class="hint" style="margin:0"><b>Desligados (${deslig.length})</b>: quem saiu até ${MES_NOME}, o mais recente primeiro.</p>`:''}
     <input type="search" id="cadBusca" class="cad-busca" placeholder="Buscar por nome ou CPF" aria-label="Buscar funcionário por nome ou CPF" value="${esc(S.cadBusca||'')}">
@@ -3541,6 +3653,16 @@ $('#view').addEventListener('change',e=>{
     registrar(`Salário pago · ${byId(id).nome} · ${q==='q1'?'1ª':'2ª'} quinzena de ${MES_NOME}`,brl(antes),brl(v||0),'Valor líquido informado');
     const ins=[...document.querySelectorAll('.folha-in')],prox=ins[ins.indexOf(e.target)+1]?.dataset.folha;
     render();if(prox)document.querySelector('[data-folha="'+prox+'"]')?.focus();return toast('Valor salvo.')}
+  // PDFs da folha: lidos aqui mesmo (pdf.js); o .json gerado pelas ferramentas continua aceito
+  if(e.target.matches('[data-salfile],[data-impfile]')&&[...e.target.files].some(x=>/\.pdf$/i.test(x.name))){
+    const sal=e.target.matches('[data-salfile]'),fs=[...e.target.files].filter(x=>/\.pdf$/i.test(x.name));
+    toast(`Lendo ${fs.length} PDF(s) da folha…`);
+    (async()=>{let arqs;
+      try{arqs=await lerPdfsFolha(fs)}catch(er){console.error(er);return toast('Não foi possível ler os PDFs. O leitor de PDF precisa de internet; confira a conexão e tente de novo.')}
+      try{if(sal)importarSalarios(salariosDosTextos(arqs));
+        else{const d=funcionariosDosTextos(arqs);S.imp=prepImport(d);S.cadSel='importar';render();if(d.avisos.length)alert('Confira:\n\n'+d.avisos.join('\n'))}}
+      catch(er){console.error(er);toast('Não foi possível importar a folha: '+er.message)}})();
+    return}
   if(e.target.matches('[data-salfile]')&&e.target.files[0]){
     const r=new FileReader();r.onload=()=>{try{importarSalarios(JSON.parse(r.result))}catch(er){toast('Não foi possível ler o arquivo: '+er.message)}};r.readAsText(e.target.files[0]);return}
   if(e.target.matches('[data-impfile]')&&e.target.files[0]){
