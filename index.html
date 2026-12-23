@@ -1839,8 +1839,10 @@ function pontoImpPrep(){
     if(S.ponto[f.id]?.[d]){x.st='ja';c.ja++;continue}
     if(!podeEditar(f,d)){x.st='bloq';c.bloq++;continue}
     if(!n){x.st='sem';c.sem++;continue}
-    if(n===1||n===3){x.st='conf';c.conf++;x.txt=`${n} batida${n>1?'s':''} no app de ponto (${r.horas.join(', ')}): lançar à mão`;continue}
-    x.st=n>=4?'P':'M';c[x.st]++;
+    // estagiário (função com "estagiário"): 2 batidas já é o dia completo; 1 batida fica para lançar à mão
+    const est=/estagi/.test(norm(f.funcao));
+    if(est?n===1:n===1||n===3){x.st='conf';c.conf++;x.txt=`${n} batida${n>1?'s':''} no app de ponto (${r.horas.join(', ')}): lançar à mão`;continue}
+    x.st=n>=4||est?'P':'M';c[x.st]++;
     const k=r.dep?resolve(r.dep):lotacao(f,d);
     if(r.dep&&!k)deps.set(r.dep,(deps.get(r.dep)||0)+1);
     x.obra=k?OBRAS[k].nome:r.dep}
@@ -1851,7 +1853,7 @@ function pontoImpHTML(){
   const opF=ALL.filter(f=>ativoNoMes(f)).sort((a,b)=>a.nome.localeCompare(b.nome)).map(f=>`<option value="${f.id}">${esc(f.nome)} · ${empresaDe(f)}</option>`).join('');
   const lista=(st,tit)=>{const xs=P.itens.filter(x=>x.st===st);return xs.length?`<details style="margin-top:6px"><summary>${tit} (${xs.length})</summary><p class="hint" style="margin:4px 0 0">${xs.map(x=>`${esc(x.f?.nome||x.r.nome)} · ${esc(x.data.slice(0,5))}${x.txt?' · '+esc(x.r.horas.join(', ')):''}`).join('<br>')}</p></details>`:''};
   return `<div style="padding:10px 14px 0"><div class="lemb" style="display:block"><b>Ponto do app · ${datas.map(esc).join(', ')}</b> <span class="hint">· ${S.pontoImp.linhas.length} linha(s) no arquivo</span>
-    <p style="margin:6px 0 0">Vai lançar <b>${c.P}</b> dia(s) completo(s) (4 batidas) e <b>${c.M}</b> meio(s) dia(s) (2 batidas).${c.conf?` <b>${c.conf}</b> com 1 ou 3 batidas ficam em branco, com uma observação para lançar à mão.`:''}</p>
+    <p style="margin:6px 0 0">Vai lançar <b>${c.P}</b> dia(s) completo(s) (4 batidas; estagiário: 2) e <b>${c.M}</b> meio(s) dia(s) (2 batidas).${c.conf?` <b>${c.conf}</b> com 1 ou 3 batidas (estagiário: 1) ficam em branco, com uma observação para lançar à mão.`:''}</p>
     <p class="hint" style="margin:4px 0 0">${[c.ja&&`${c.ja} dia(s) já preenchido(s) na planilha: ficam como estão`,c.sem&&`${c.sem} sem batida: ficam em branco`,c.bloq&&`${c.bloq} em mês ou quinzena já fechada: não mexe`,c.outro&&`${c.outro} de outro mês: troque a competência no topo e importe de novo`].filter(Boolean).join(' · ')}</p>
     ${P.deps.size?`<p style="margin:8px 0 0"><b>Departamentos do app sem obra vinculada</b> <span class="hint">(escolha a obra uma vez; o sistema guarda para os próximos dias. Se não escolher, o dia entra com o nome do departamento e pode ser vinculado depois na aba Fechamento)</span></p>
       ${[...P.deps].map(([t,n])=>`<div class="link-row"><code>${esc(t)}</code><span class="hint">${n} dia(s) →</span><select data-vinc="${esc(norm(t))}" aria-label="Obra para ${esc(t)}"><option value="">Escolher obra…</option>${Object.entries(OBRAS).sort((a,b)=>a[1].nome.localeCompare(b[1].nome)).map(([k,o])=>`<option value="${k}">${esc(o.nome)} · ${o.empresa}</option>`).join('')}</select></div>`).join('')}`:''}
