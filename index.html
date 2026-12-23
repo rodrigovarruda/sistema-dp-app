@@ -1016,7 +1016,7 @@ function renderRelatorios(){
     <span class="rel-dia"><label for="relDia" class="hint">Dia</label><button class="btn" data-reldia="-1" ${dr<=1?'disabled':''} aria-label="Dia anterior">◀</button>
       <select id="relDia" aria-label="Dia do relatório">${Array.from({length:NDIAS},(_,i)=>i+1).map(d=>`<option value="${d}" ${d===dr?'selected':''}>${nd(d)}${isWE(d)||FERIADOS_AGO[d]?' ·':''}</option>`).join('')}</select>
       <button class="btn" data-reldia="1" ${dr>=NDIAS?'disabled':''} aria-label="Próximo dia">▶</button><button class="btn" data-reldia="hoje">Hoje</button>
-      <button class="btn" data-relimp="1">Imprimir</button><button class="btn primary" data-faltasabrir="1">Relatório por período</button><button class="btn primary" data-semreg="1">Trabalhando sem registro</button>${S.perfil==='dp'?'<button class="btn primary" data-pagabrir="1">Relatório de pagamentos</button><button class="btn primary" data-pagqabrir="1">Pagamentos da quinzena por obra</button>':''}</span></div>
+      <button class="btn" data-relimp="1">Imprimir</button><button class="btn primary" data-faltasabrir="1">Relatório por período</button><button class="btn primary" data-semreg="1">Trabalhando sem registro</button><button class="btn primary" data-cestas="1">Cestas por obra</button>${S.perfil==='dp'?'<button class="btn primary" data-pagabrir="1">Relatório de pagamentos</button><button class="btn primary" data-pagqabrir="1">Pagamentos da quinzena por obra</button>':''}</span></div>
     ${S.faltasForm?`<div style="padding:12px 14px 0">${faltasFormHTML()}</div>`:''}${S.pagForm&&S.perfil==='dp'?`<div style="padding:12px 14px 0">${pagFormHTML()}</div>`:''}${S.pagQForm&&S.perfil==='dp'?`<div style="padding:12px 14px 0">${pagQFormHTML()}</div>`:''}
     <div style="padding:14px">
       <div class="ac-cards">${card('Funcionários',R.base.length,'todas as empresas')}${R.agora.map(g=>card(g.l,g.fs.length,refTxt())).join('')}${card('Avulsos',R.avulsos.length,MES_NOME)}${card('Em aviso prévio',R.aviso.length,'até o fim do aviso')}${card('Saídas no mês',R.saidas.length,MES_NOME)}</div>
@@ -1055,6 +1055,28 @@ function relatorioSemRegistro(){
     titulo:`Trabalhando sem registro · ${dd(dr)}/${ANO}`,meta:`${fs.length} pessoa(s) · ${cont.replace(/<\/?b>/g,'')}`,logo:EMPRESAS.CONARTE?.logo,
     tabela:`<style>tr.obra td{font-weight:700;background:#f2f2f2}.sub,.hint{color:#555;font-size:9px}</style>${fs.length?`<table><thead><tr><th style="text-align:left">Funcionário</th><th style="text-align:left">Empresa</th><th style="text-align:left">Tipo</th><th style="text-align:left">Situação</th><th>Desde</th><th>Último dia trabalhado</th></tr></thead><tbody>${corpo}</tbody></table>`:'<p>Ninguém trabalhando sem registro.</p>'}`,
     nota:`Só quem trabalhou no dia útil anterior a ${dd(dr)}/${ANO} ou depois. Obra = onde a pessoa trabalhou por último no ponto. Avulso sem prazo = em período de teste, até registrar como mensalista ou dispensar. "Desde" = início do teste, do prazo ou do contrato.${fora.length?`<br><b>Fora da lista</b> (sem registro, mas sem trabalho no ponto desde o dia útil anterior): ${fora.map(f=>{const u=ultDia(f);return `${esc(f.nome)} (${u?'último dia '+dd(u):'não trabalhou no mês'})`}).join('; ')}.`:''}`});
+}
+// Cestas básicas a pedir por obra: quem tem cesta no acordo (mensalista, avulso por prazo ou por tempo indeterminado) e não sai
+// neste mês, na obra onde trabalhou por último no ponto até o dia de referência (é onde vai receber a cesta do mês seguinte)
+function relatorioCestas(){
+  const R=dadosRelatorios(),dr=R.dr;
+  const fora=R.base.filter(f=>acordo(f)?.cesta&&comoMens(f)&&saidaDia(f));
+  // conferência: registrados que continuam no mês, mas estão sem cesta no acordo (acordo não preenchido ou sem direito)
+  const semCesta=R.base.filter(f=>f.vinc==='mensalista'&&!ehContrato(f)&&!acordo(f)?.cesta&&!saidaDia(f)).sort((a,b)=>empresaDe(a).localeCompare(empresaDe(b))||a.nome.localeCompare(b.nome));
+  const fs=R.base.filter(f=>acordo(f)?.cesta&&comoMens(f)&&!saidaDia(f)).map(f=>{const p=S.ponto[f.id]||{};let u=null;for(let d=dr;d>=1;d--)if(p[d]&&CODES[p[d].c]?.trab){u=d;break}
+      return {f,o:obraTrabalho(f,dr),u,aviso:f.saida?.tipo==='aviso'}})
+    .sort((a,b)=>(OBRAS[a.o]?.nome||'~').localeCompare(OBRAS[b.o]?.nome||'~')||a.f.nome.localeCompare(b.f.nome));
+  const obras=[...new Set(fs.map(x=>x.o))];
+  const resumo=`<table><thead><tr><th style="text-align:left">Obra</th><th style="text-align:left">Empresa da obra</th><th style="text-align:left">Cidade</th><th>Cestas</th></tr></thead><tbody>${obras.map(o=>`<tr><td style="text-align:left"><b>${esc(OBRAS[o]?.nome||'Sem obra')}</b></td><td style="text-align:left">${OBRAS[o]?.empresa||'—'}</td><td style="text-align:left">${esc(cidObra(OBRAS[o])||'—')}</td><td><b>${fs.filter(x=>x.o===o).length}</b></td></tr>`).join('')}<tr><td colspan="3" style="text-align:left"><b>Total</b></td><td><b>${fs.length}</b></td></tr></tbody></table>`;
+  let corpo='',ant=null;
+  for(const x of fs){if(x.o!==ant){ant=x.o;corpo+=`<tr class="obra"><td colspan="4">${esc(OBRAS[x.o]?.nome||'Sem obra')} <span class="hint">(${OBRAS[x.o]?.empresa||'—'} · ${fs.filter(y=>y.o===x.o).length} cesta(s))</span></td></tr>`}
+    corpo+=`<tr><td style="text-align:left"><b>${esc(x.f.nome)}</b><br><span class="sub">${esc(x.f.funcao)}</span></td><td style="text-align:left">${empresaDe(x.f)}</td><td>${x.u?`${dd(x.u)}/${ANO}`:'—'}</td><td style="text-align:left">${x.u?'':'sem dia trabalhado no mês: obra de lotação'}${x.aviso?`${x.u?'':' · '}em aviso prévio (${esc(x.f.saida.data||'')})`:''}</td></tr>`}
+  const plan=[['Obra','Empresa da obra','Cidade','Funcionário','CPF','Função','Empresa','Último dia trabalhado','Observação'],
+    ...fs.map(x=>[OBRAS[x.o]?.nome||'Sem obra',OBRAS[x.o]?.empresa||'',cidObra(OBRAS[x.o])||'',x.f.nome,x.f.cpf||'',x.f.funcao,empresaDe(x.f),x.u?`${dd(x.u)}/${ANO}`:'',[x.u?'':'obra de lotação',x.aviso?'em aviso prévio':''].filter(Boolean).join('; ')])];
+  janelaRelatorio({planilha:{arquivo:`cestas por obra ${dd(dr).replace('/','-')}-${ANO}`,linhas:plan},
+    titulo:`Cestas básicas por obra · ${dd(dr)}/${ANO}`,meta:`${fs.length} cesta(s) em ${obras.length} obra(s)`,logo:EMPRESAS.CONARTE?.logo,
+    tabela:`<style>tr.obra td{font-weight:700;background:#f2f2f2}.sub,.hint{color:#555;font-size:9px}</style>${fs.length?resumo+`<h2 style="font-size:13px;text-transform:uppercase;margin:14px 0 4px">Quem recebe, por obra</h2><table><thead><tr><th style="text-align:left">Funcionário</th><th style="text-align:left">Empresa</th><th>Último dia trabalhado</th><th style="text-align:left">Observação</th></tr></thead><tbody>${corpo}</tbody></table>`:'<p>Ninguém com cesta básica no acordo.</p>'}`,
+    nota:`Quem tem cesta básica no acordo e não sai em ${MES_NOME}. Obra = onde a pessoa trabalhou por último no ponto até ${dd(dr)}/${ANO} (sem dia trabalhado no mês, a obra de lotação); é onde ela recebe a cesta. No fechamento o DP ainda pode decidir não dar a cesta a alguém.${fora.length?`<br><b>Fora da lista</b> (têm cesta no acordo, mas saem em ${MES_NOME}): ${fora.map(f=>esc(f.nome)).join(', ')}.`:''}${semCesta.length?`<br><b>Confira: ${semCesta.length} registrado(s) sem cesta básica no acordo</b> (não entram na conta; se devem receber, marque a cesta no acordo da ficha): ${semCesta.map(f=>`${esc(f.nome)} (${empresaDe(f)})`).join(', ')}.`:''}`});
 }
 function imprimirRelatorios(){
   const R=dadosRelatorios(),T=tabelasRelatorios(R),h=t=>`<h2 style="font-size:13px;text-transform:uppercase;margin:14px 0 4px">${t}</h2>`;
@@ -3532,6 +3554,7 @@ $('#view').addEventListener('click',e=>{
   if(e.target.closest('[data-pagfechar]')){S.pagForm=false;return render()}
   if(e.target.closest('[data-pagqabrir]')){S.pagQForm=!S.pagQForm;return render()}
   if(e.target.closest('[data-semreg]'))return relatorioSemRegistro();
+  if(e.target.closest('[data-cestas]'))return relatorioCestas();
   if(e.target.closest('[data-pagqfechar]')){S.pagQForm=false;return render()}
   const rd=e.target.closest('[data-reldia]');
   if(rd){const v=rd.dataset.reldia;S.relDia=v==='hoje'?diaHoje():Math.min(NDIAS,Math.max(1,diaRef()+(+v)));S.relDiaComp=COMP;return render()}
